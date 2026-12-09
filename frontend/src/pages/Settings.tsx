@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { Upload, Trash2, Save, Key, Database, Loader2, X } from "lucide-react";
-import client from "../api/client";
+import { Upload, Trash2, Save, Key, Database, Loader2, X, Download, Calendar } from "lucide-react";
+import client, { getErrorMessage } from "../api/client";
 import type { User } from "../api/types";
+import { useToast } from "../components/Toast";
 
 interface ImportResult {
   symbols: number;
@@ -36,6 +37,28 @@ export default function Settings() {
   const [importError, setImportError] = useState<string | null>(null);
   const [symbols, setSymbols] = useState<string[]>([]);
   const [loadingSymbols, setLoadingSymbols] = useState(true);
+
+  /* ── Fetch from Provider ── */
+  const [fetchProvider, setFetchProvider] = useState<"massive" | "ccxt">("massive");
+  const [fetchSymbol, setFetchSymbol] = useState("");
+  const [fetchStart, setFetchStart] = useState("");
+  const [fetchEnd, setFetchEnd] = useState("");
+  const [fetchExchange, setFetchExchange] = useState("");
+  const [fetching, setFetching] = useState(false);
+  const [fetchMsg, setFetchMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  /* ── Fetch Session ── */
+  const [sessionDate, setSessionDate] = useState("");
+  const [fetchingSession, setFetchingSession] = useState(false);
+  const [sessionMsg, setSessionMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const { showToast } = useToast();
 
   /* ── Fetch user settings ── */
   useEffect(() => {
@@ -163,6 +186,57 @@ export default function Settings() {
       fetchSymbols();
     } catch {
       // Handle silently
+    }
+  };
+
+  const handleFetchHistory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFetching(true);
+    setFetchMsg(null);
+    try {
+      const payload: Record<string, unknown> = {
+        provider: fetchProvider,
+        symbol: fetchSymbol.trim(),
+        start: fetchStart,
+        end: fetchEnd,
+      };
+      if (fetchProvider === "ccxt" && fetchExchange.trim()) {
+        payload.exchange = fetchExchange.trim();
+      }
+      const { data } = await client.post<ImportResult>(
+        "/data/fetch-history",
+        payload
+      );
+      setFetchMsg({
+        type: "success",
+        text: `Fetched ${data.inserted} bars inserted, ${data.updated} updated`,
+      });
+      fetchSymbols();
+    } catch (err) {
+      setFetchMsg({ type: "error", text: getErrorMessage(err) });
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const handleFetchSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFetchingSession(true);
+    setSessionMsg(null);
+    try {
+      const { data } = await client.post<ImportResult>(
+        "/data/fetch-session",
+        { session: sessionDate }
+      );
+      setSessionMsg({
+        type: "success",
+        text: `Fetched ${data.inserted} bars inserted, ${data.updated} updated for ${data.symbols} symbols`,
+      });
+      fetchSymbols();
+    } catch (err) {
+      setSessionMsg({ type: "error", text: getErrorMessage(err) });
+    } finally {
+      setFetchingSession(false);
     }
   };
 
@@ -407,6 +481,176 @@ export default function Settings() {
               )}
             </div>
           </div>
+        </div>
+
+        {/* ═══ Fetch from Provider ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Download className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-lg font-semibold text-slate-100">
+              Fetch from Provider
+            </h3>
+          </div>
+
+          <form onSubmit={handleFetchHistory} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Provider
+                </label>
+                <select
+                  value={fetchProvider}
+                  onChange={(e) =>
+                    setFetchProvider(e.target.value as "massive" | "ccxt")
+                  }
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="massive">Massive</option>
+                  <option value="ccxt">CCXT</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Symbol
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={fetchSymbol}
+                  onChange={(e) => setFetchSymbol(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                  placeholder={
+                    fetchProvider === "ccxt" ? "BTC/USDT" : "AAPL"
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Start Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={fetchStart}
+                  onChange={(e) => setFetchStart(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  End Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={fetchEnd}
+                  onChange={(e) => setFetchEnd(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            {fetchProvider === "ccxt" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Exchange
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={fetchExchange}
+                  onChange={(e) => setFetchExchange(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                  placeholder="e.g. binance"
+                />
+              </div>
+            )}
+
+            {fetchMsg && (
+              <p
+                className={`text-sm ${
+                  fetchMsg.type === "success"
+                    ? "text-emerald-400"
+                    : "text-red-400"
+                }`}
+              >
+                {fetchMsg.text}
+              </p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={fetching}
+                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-sm font-medium text-white transition-colors"
+              >
+                {fetching ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                {fetching ? "Fetching..." : "Fetch"}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* ═══ Fetch Session ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Calendar className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-lg font-semibold text-slate-100">
+              Fetch Session (Massive)
+            </h3>
+          </div>
+
+          <form onSubmit={handleFetchSession} className="space-y-4">
+            <div className="max-w-xs">
+              <label className="block text-xs font-medium text-slate-400 mb-1">
+                Session Date
+              </label>
+              <input
+                type="date"
+                required
+                value={sessionDate}
+                onChange={(e) => setSessionDate(e.target.value)}
+                className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+              <p className="text-xs text-slate-500 mt-1">
+                Fetches all US equity bars for the given trading date
+              </p>
+            </div>
+
+            {sessionMsg && (
+              <p
+                className={`text-sm ${
+                  sessionMsg.type === "success"
+                    ? "text-emerald-400"
+                    : "text-red-400"
+                }`}
+              >
+                {sessionMsg.text}
+              </p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={fetchingSession}
+                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-sm font-medium text-white transition-colors"
+              >
+                {fetchingSession ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Calendar className="w-4 h-4" />
+                )}
+                {fetchingSession ? "Fetching..." : "Fetch Session"}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

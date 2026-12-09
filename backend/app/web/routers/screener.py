@@ -11,13 +11,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.market_data.models import Bar as MarketBar
-from backend.app.scanner import DetectorConfig, scan as run_scan
-from backend.app.strategy.levels import calculate_levels
+from backend.app.scanner import DetectorConfig, ShortDetectorConfig, scan as run_scan, scan_short as run_short_scan
+from backend.app.strategy.levels import calculate_levels, calculate_short_levels
 from backend.app.strategy.grading import GradeInputs, grade_setup
 
+from ..config import settings
 from ..deps import get_current_user, get_db
 from ..models import DailyBar, SetupRecord, User
-from ..schemas import ScanRequest, ScanResult, SetupOut
+from ..scheduler import get_scheduler
+from ..schemas import ScanRequest, ScanResult, ScheduleInfo, SetupOut
 
 router = APIRouter(prefix="/api/screener", tags=["screener"])
 
@@ -104,14 +106,17 @@ async def trigger_scan(
         series.setdefault(row.symbol, []).append(bar)
 
     created: list[SetupRecord] = []
-    config = DetectorConfig()
+    long_config = DetectorConfig()
+    short_config = ShortDetectorConfig()
 
     for symbol, bars in sorted(series.items()):
         if not bars or bars[-1].session != session:
             continue
 
-        setups = run_scan(bars, config, symbol=symbol)
-        for setup in setups:
+        all_setups = run_scan(bars, long_config, symbol=symbol)
+        all_setups.extend(run_short_scan(bars, short_config, symbol=symbol))
+
+        for setup in all_setups:
             # Only persist setups that had events confirmed on this session
             if not any(event.confirmed_date == session for event in setup.events):
                 continue
@@ -122,7 +127,7 @@ async def trigger_scan(
             alert_eligible = False
             checks_list: list[dict] | None = None
 
-            if setup.trigger_date is not None and setup.spring_low is not None:
+            if setup.direction == "long" and setup.trigger_date is not None and setup.spring_low is not None:
                 try:
                     levels = calculate_levels(
                         setup.entry,
@@ -137,6 +142,35 @@ async def trigger_scan(
                     grade_result = grade_setup(GradeInputs(
                         structure=(
                             {"selling_climax", "automatic_rally", "secondary_test", "range_confirmed"}
+                            <= events_set
+                        ),
+                        spring_quality=(
+                            setup.spring_type == 3
+                            or (setup.spring_type == 2 and "test" in events_set)
+                        ),
+                        reward_to_risk=levels.tp1_r,
+                    ))
+                    grade_str = grade_result.grade
+                    alert_eligible = grade_result.alert_eligible
+                    checks_list = [asdict(c) for c in grade_result.checks]
+                except ValueError:
+                    pass
+
+            elif setup.direction == "short" and setup.trigger_date is not None and setup.spring_high is not None:
+                try:
+                    levels = calculate_short_levels(
+                        setup.entry,
+                        setup.spring_high,
+                        setup.trigger_atr,
+                        setup.range_low,
+                        setup.range_high,
+                    )
+                    levels_dict = asdict(levels)
+
+                    events_set = {event.kind for event in setup.events}
+                    grade_result = grade_setup(GradeInputs(
+                        structure=(
+                            {"buying_climax", "automatic_reaction", "secondary_test", "range_confirmed"}
                             <= events_set
                         ),
                         spring_quality=(
@@ -171,6 +205,7 @@ async def trigger_scan(
                 range_low=setup.range_low or 0,
                 range_high=setup.range_high or 0,
                 spring_low=setup.spring_low,
+                spring_high=setup.spring_high,
                 entry=setup.entry or levels_dict.get("entry"),
                 stop=levels_dict.get("stop"),
                 tp1=levels_dict.get("tp1"),
@@ -186,3 +221,25 @@ async def trigger_scan(
 
     await db.flush()
     return ScanResult(session=session, setups_created=len(created), setups=created)
+
+
+@router.get("/schedule", response_model=ScheduleInfo)
+async def get_schedule(
+    _user: User = Depends(get_current_user),
+):
+    """Return the current scan schedule status."""
+    scheduler = get_scheduler()
+    cron_str = (
+        f"{settings.scan_cron_minute} {settings.scan_cron_hour} * * mon-fri "
+        f"({settings.scan_cron_timezone})"
+    )
+
+    if scheduler is None or not settings.scan_schedule_enabled:
+        return ScheduleInfo(enabled=False, next_run=None, cron=cron_str)
+
+    job = scheduler.get_job("daily_scan")
+    next_run: str | None = None
+    if job and job.next_run_time:
+        next_run = job.next_run_time.isoformat()
+
+    return ScheduleInfo(enabled=True, next_run=next_run, cron=cron_str)

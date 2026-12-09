@@ -11,7 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .database import engine
 from .models import Base
-from .routers import alerts, auth, backtest, chart, dashboard, data, journal, screener, sector, watchlist
+from .routers import alerts, auth, backtest, chart, dashboard, data, earnings, journal, news, reference, screener, sector, watchlist
+from .scheduler import setup_scheduler, shutdown_scheduler
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,9 +27,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Create database tables on startup, dispose engine on shutdown."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    if settings.scan_schedule_enabled:
+        setup_scheduler(app)
     logger.info("Application started")
     yield
     logger.info("Application shutting down")
+    if settings.scan_schedule_enabled:
+        shutdown_scheduler()
     await engine.dispose()
 
 
@@ -66,8 +71,11 @@ app.include_router(journal.router)
 app.include_router(sector.router)
 app.include_router(watchlist.router)
 app.include_router(backtest.router)
+app.include_router(news.router)
+app.include_router(earnings.router)
 app.include_router(alerts.router)
 app.include_router(dashboard.router)
+app.include_router(reference.router)
 
 
 @app.get("/api/health")

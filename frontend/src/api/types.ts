@@ -136,3 +136,31 @@ export interface DashboardSummary {
   latest_bar_date: string | null;
   symbols_count: number;
 }
+
+export interface NewsItem {
+  headline: string;
+  source: string;
+  url: string;
+  published_at: string;
+}
+
+export interface EarningsEvent {
+  symbol: string;
+  report_date: string;
+  fiscal_quarter: string | null;
+  estimate: number | null;
+}
+
+export interface ReferenceMapping {
+  id: string;
+  symbol: string;
+  benchmark: string | null;
+  sector: string | null;
+  earnings_applicable: boolean;
+}
+
+export interface ScheduleInfo {
+  enabled: boolean;
+  next_run: string | null;
+  cron: string;
+}

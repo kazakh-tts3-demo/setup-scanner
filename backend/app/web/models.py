@@ -81,6 +81,7 @@ class SetupRecord(Base):
     range_low: Mapped[float] = mapped_column(Float, nullable=False)
     range_high: Mapped[float] = mapped_column(Float, nullable=False)
     spring_low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    spring_high: Mapped[float | None] = mapped_column(Float, nullable=True)
     entry: Mapped[float | None] = mapped_column(Float, nullable=True)
     stop: Mapped[float | None] = mapped_column(Float, nullable=True)
     tp1: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -161,6 +162,18 @@ class Watchlist(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="watchlists")
+
+
+class ReferenceMapping(Base):
+    __tablename__ = "reference_mappings"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    symbol: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    benchmark: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sector: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    earnings_applicable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 class AlertConfig(Base):

@@ -134,6 +134,10 @@ export default function Login({ onLogin, onRegister }: LoginProps) {
         <p className="text-center text-slate-500 text-xs mt-6">
           Wyckoff Method Setup Detection & Trade Management
         </p>
+
+        <p className="text-center text-slate-500 text-xs mt-4">
+          Not investment advice. Historical results do not guarantee future performance.
+        </p>
       </div>
     </div>
   );

@@ -81,6 +81,7 @@ class Setup:
     range_end: date | None = None
     spring_type: int | None = None
     spring_low: float | None = None
+    spring_high: float | None = None
     trigger_date: date | None = None
     entry: float | None = None
     trigger_atr: float | None = None

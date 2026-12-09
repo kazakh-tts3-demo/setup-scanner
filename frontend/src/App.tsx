@@ -9,7 +9,10 @@ import Sectors from "./pages/Sectors";
 import Journal from "./pages/Journal";
 import Watchlists from "./pages/Watchlists";
 import Backtest from "./pages/Backtest";
+import News from "./pages/News";
+import Earnings from "./pages/Earnings";
 import Alerts from "./pages/Alerts";
+import Reference from "./pages/Reference";
 import Settings from "./pages/Settings";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -50,8 +53,11 @@ export default function App() {
         <Route path="/journal" element={<Journal />} />
         <Route path="/watchlists" element={<Watchlists />} />
         <Route path="/backtest" element={<Backtest />} />
+        <Route path="/news" element={<News />} />
+        <Route path="/earnings" element={<Earnings />} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/sectors" element={<Sectors />} />
+        <Route path="/reference" element={<Reference />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
 

@@ -90,6 +90,7 @@ class SetupOut(BaseModel):
     range_low: float
     range_high: float
     spring_low: float | None = None
+    spring_high: float | None = None
     entry: float | None = None
     stop: float | None = None
     tp1: float | None = None
@@ -262,3 +263,70 @@ class DashboardSummary(BaseModel):
     win_rate: float | None
     latest_bar_date: date | None
     symbols_count: int
+
+
+# ---------------------------------------------------------------------------
+# News
+# ---------------------------------------------------------------------------
+
+class NewsItem(BaseModel):
+    headline: str
+    source: str
+    url: str
+    published_at: str
+
+
+# ---------------------------------------------------------------------------
+# Earnings
+# ---------------------------------------------------------------------------
+
+class EarningsEvent(BaseModel):
+    symbol: str
+    report_date: str
+    fiscal_quarter: str | None = None
+    estimate: float | None = None
+
+
+# ---------------------------------------------------------------------------
+# Data Fetch (Massive / CCXT)
+# ---------------------------------------------------------------------------
+
+class FetchHistoryRequest(BaseModel):
+    provider: str = Field(pattern=r"^(massive|ccxt)$")
+    symbol: str = Field(min_length=1)
+    start: date
+    end: date
+    exchange: str | None = None
+
+class FetchSessionRequest(BaseModel):
+    session: date
+
+
+# ---------------------------------------------------------------------------
+# Reference Mappings
+# ---------------------------------------------------------------------------
+
+class ReferenceMappingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    symbol: str
+    benchmark: str | None
+    sector: str | None
+    earnings_applicable: bool
+
+
+class ReferenceMappingUpdate(BaseModel):
+    benchmark: str | None = None
+    sector: str | None = None
+    earnings_applicable: bool | None = None
+
+
+# ---------------------------------------------------------------------------
+# Schedule Info
+# ---------------------------------------------------------------------------
+
+class ScheduleInfo(BaseModel):
+    enabled: bool
+    next_run: str | None
+    cron: str

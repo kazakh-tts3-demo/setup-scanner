@@ -1,4 +1,4 @@
-"""Trade planning calculations for long springs."""
+"""Trade planning calculations for long springs and short upthrusts."""
 
 from dataclasses import dataclass
 from math import isfinite
@@ -45,6 +45,35 @@ def calculate_levels(
     # A late confirmation can close above a target. Preserve the original
     # target so the mandatory reward-to-risk check can reject the setup.
     return TradeLevels(entry, stop, tp1, tp2, (tp1 - entry) / risk, (tp2 - entry) / risk)
+
+
+def calculate_short_levels(
+    entry: float,
+    upthrust_high: float,
+    atr: float,
+    range_low: float,
+    range_high: float,
+    *,
+    stop_atr_buffer: float = 0.25,
+) -> TradeLevels:
+    """Calculate signal-close levels for a short entry using the initial range and upthrust extreme."""
+    if any(not isfinite(value) or value <= 0 for value in (
+        entry, upthrust_high, atr, range_low, range_high,
+    )):
+        raise ValueError("Entry, upthrust high, ATR, and range prices must be positive and finite")
+    if not isfinite(stop_atr_buffer) or stop_atr_buffer < 0:
+        raise ValueError("The ATR stop buffer must be finite and nonnegative")
+    if not range_low < range_high < upthrust_high:
+        raise ValueError("A short upthrust high must sit above a valid trading range")
+    stop = upthrust_high + stop_atr_buffer * atr
+    tp1 = range_low
+    tp2 = range_low - (range_high - range_low)
+    risk = stop - entry
+    if not 0 < entry < stop or not isfinite(tp2):
+        raise ValueError("Trade levels must be finite with a positive entry below stop")
+    # A late confirmation can close below a target. Preserve the original
+    # target so the mandatory reward-to-risk check can reject the setup.
+    return TradeLevels(entry, stop, tp1, tp2, (entry - tp1) / risk, (entry - tp2) / risk)
 
 
 def calculate_position_size(

@@ -6,8 +6,11 @@ import {
   BookOpen,
   List,
   FlaskConical,
+  Newspaper,
+  Calendar,
   Bell,
   BarChart3,
+  Link,
   Settings,
 } from "lucide-react";
 import Navbar from "./Navbar";
@@ -24,8 +27,11 @@ const navItems = [
   { to: "/journal", icon: BookOpen, label: "Journal" },
   { to: "/watchlists", icon: List, label: "Watchlists" },
   { to: "/backtest", icon: FlaskConical, label: "Backtest" },
+  { to: "/news", icon: Newspaper, label: "News" },
+  { to: "/earnings", icon: Calendar, label: "Earnings" },
   { to: "/alerts", icon: Bell, label: "Alerts" },
   { to: "/sectors", icon: BarChart3, label: "Sectors" },
+  { to: "/reference", icon: Link, label: "Reference" },
   { to: "/settings", icon: Settings, label: "Settings" },
 ];
 
@@ -55,6 +61,11 @@ export default function Layout({ onLogout, userEmail }: LayoutProps) {
               <span className="text-[10px] mt-0.5 font-medium">{label}</span>
             </NavLink>
           ))}
+          <div className="mt-auto pt-2">
+            <p className="text-[8px] text-slate-600 text-center leading-tight px-1">
+              Not investment advice
+            </p>
+          </div>
         </nav>
 
         {/* Main content */}
