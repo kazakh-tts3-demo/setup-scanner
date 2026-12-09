@@ -1,0 +1,482 @@
+import { useEffect, useRef, useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import {
+  createChart,
+  createSeriesMarkers,
+  CandlestickSeries,
+  HistogramSeries,
+  LineSeries,
+  ColorType,
+  LineStyle,
+  type IChartApi,
+  type CandlestickData,
+  type HistogramData,
+  type Time,
+} from "lightweight-charts";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  XCircle,
+  MinusCircle,
+  Info,
+} from "lucide-react";
+import client, { getErrorMessage } from "../api/client";
+import type { Setup, Bar, GradeCheck, SetupEvent } from "../api/types";
+import { useToast } from "../components/Toast";
+
+export default function Chart() {
+  const { symbol } = useParams<{ symbol: string }>();
+  const navigate = useNavigate();
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [bars, setBars] = useState<Bar[]>([]);
+  const [loading, setLoading] = useState(true);
+  const { showToast } = useToast();
+
+  // Fetch data
+  useEffect(() => {
+    if (!symbol) return;
+    setLoading(true);
+
+    const fetchData = async () => {
+      try {
+        const [setupRes, barsRes] = await Promise.allSettled([
+          client.get<Setup[]>("/screener/setups", { params: { symbol } }),
+          client.get<Bar[]>(`/chart/${symbol}/bars`),
+        ]);
+
+        if (setupRes.status === "fulfilled" && setupRes.value.data.length > 0) {
+          setSetup(setupRes.value.data[0]);
+        }
+        if (barsRes.status === "fulfilled") {
+          setBars(barsRes.value.data);
+        }
+      } catch (err) {
+        showToast(getErrorMessage(err), "error");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, [symbol]);
+
+  // Create chart
+  useEffect(() => {
+    if (!chartContainerRef.current || bars.length === 0) return;
+
+    const container = chartContainerRef.current;
+
+    const chart = createChart(container, {
+      layout: {
+        background: { type: ColorType.Solid, color: "#0f172a" },
+        textColor: "#94a3b8",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+      },
+      grid: {
+        vertLines: { color: "#1e293b" },
+        horzLines: { color: "#1e293b" },
+      },
+      crosshair: {
+        vertLine: { color: "#475569", width: 1, style: LineStyle.Dashed },
+        horzLine: { color: "#475569", width: 1, style: LineStyle.Dashed },
+      },
+      rightPriceScale: {
+        borderColor: "#334155",
+      },
+      timeScale: {
+        borderColor: "#334155",
+        timeVisible: false,
+      },
+      autoSize: true,
+    });
+
+    chartRef.current = chart;
+
+    // Candlestick series
+    const candleSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#22c55e",
+      downColor: "#ef4444",
+      borderUpColor: "#22c55e",
+      borderDownColor: "#ef4444",
+      wickUpColor: "#22c55e",
+      wickDownColor: "#ef4444",
+    });
+
+    // Volume series
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "volume",
+    });
+
+    chart.priceScale("volume").applyOptions({
+      scaleMargins: { top: 0.8, bottom: 0 },
+    });
+
+    // Map bars to chart data
+    const candleData: CandlestickData[] = bars.map((b) => ({
+      time: b.session as Time,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+    }));
+
+    const volumeData: HistogramData[] = bars.map((b) => ({
+      time: b.session as Time,
+      value: b.volume,
+      color: b.close >= b.open ? "rgba(34,197,94,0.3)" : "rgba(239,68,68,0.3)",
+    }));
+
+    candleSeries.setData(candleData);
+    volumeSeries.setData(volumeData);
+
+    // Draw setup levels
+    if (setup) {
+      const start = bars[Math.max(0, bars.length - 60)]?.session as Time;
+      const end = bars[bars.length - 1]?.session as Time;
+
+      // Trading range lines
+      if (setup.range_low != null && setup.range_high != null) {
+        const rangeHighLine = chart.addSeries(LineSeries, {
+          color: "rgba(99,102,241,0.3)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        rangeHighLine.setData([
+          { time: start, value: setup.range_high },
+          { time: end, value: setup.range_high },
+        ]);
+
+        const rangeLowLine = chart.addSeries(LineSeries, {
+          color: "rgba(99,102,241,0.3)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        rangeLowLine.setData([
+          { time: start, value: setup.range_low },
+          { time: end, value: setup.range_low },
+        ]);
+      }
+
+      // Entry line (blue)
+      if (setup.entry != null) {
+        const entryLine = chart.addSeries(LineSeries, {
+          color: "#6366f1",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: "ENTRY",
+        });
+        entryLine.setData([
+          { time: start, value: setup.entry },
+          { time: end, value: setup.entry },
+        ]);
+      }
+
+      // Stop line (red)
+      if (setup.stop != null) {
+        const stopLine = chart.addSeries(LineSeries, {
+          color: "#ef4444",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: "STOP",
+        });
+        stopLine.setData([
+          { time: start, value: setup.stop },
+          { time: end, value: setup.stop },
+        ]);
+      }
+
+      // TP1 line (green solid)
+      if (setup.tp1 != null) {
+        const tp1Line = chart.addSeries(LineSeries, {
+          color: "#22c55e",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: "TP1",
+        });
+        tp1Line.setData([
+          { time: start, value: setup.tp1 },
+          { time: end, value: setup.tp1 },
+        ]);
+      }
+
+      // TP2 line (green dashed)
+      if (setup.tp2 != null) {
+        const tp2Line = chart.addSeries(LineSeries, {
+          color: "#22c55e",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: "TP2",
+        });
+        tp2Line.setData([
+          { time: start, value: setup.tp2 },
+          { time: end, value: setup.tp2 },
+        ]);
+      }
+
+      // Event markers
+      if (setup.events && setup.events.length > 0) {
+        const markers = setup.events
+          .filter((ev) => ev.date)
+          .map((ev) => ({
+            time: ev.date as Time,
+            position: "aboveBar" as const,
+            color: getEventColor(ev.kind),
+            shape: "circle" as const,
+            text: eventLabel(ev.kind),
+          }));
+        if (markers.length > 0) {
+          createSeriesMarkers(candleSeries, markers);
+        }
+      }
+    }
+
+    chart.timeScale().fitContent();
+
+    return () => {
+      chart.remove();
+      chartRef.current = null;
+    };
+  }, [bars, setup]);
+
+  return (
+    <div className="h-full flex flex-col">
+      {/* Header */}
+      <div className="flex items-center gap-4 px-6 py-3 bg-slate-800 border-b border-slate-700 shrink-0">
+        <button
+          onClick={() => navigate("/")}
+          className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <h2 className="text-lg font-semibold font-mono text-slate-100">
+          {symbol}
+        </h2>
+        {setup && (
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-xs font-medium px-2 py-0.5 rounded ${
+                setup.direction === "long"
+                  ? "text-emerald-400 bg-emerald-400/10"
+                  : "text-red-400 bg-red-400/10"
+              }`}
+            >
+              {setup.direction.toUpperCase()}
+            </span>
+            <span
+              className={`text-xs font-medium px-2 py-0.5 rounded ${
+                setup.status === "triggered"
+                  ? "text-emerald-400 bg-emerald-400/10"
+                  : setup.status === "forming"
+                    ? "text-blue-400 bg-blue-400/10"
+                    : setup.status === "invalidated"
+                      ? "text-red-400 bg-red-400/10"
+                      : "text-slate-400 bg-slate-400/10"
+              }`}
+            >
+              {setup.status}
+            </span>
+            {setup.grade && (
+              <span className="text-xs font-bold px-2 py-0.5 rounded text-indigo-400 bg-indigo-400/10">
+                Grade {setup.grade}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 flex overflow-hidden min-h-0">
+        {/* Chart area */}
+        <div className="flex-1 relative min-h-0">
+          {loading && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80 z-20">
+              <p className="text-slate-400">Loading chart data...</p>
+            </div>
+          )}
+          {!loading && bars.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-900">
+              <div className="text-center">
+                <Info className="w-10 h-10 text-slate-600 mx-auto mb-3" />
+                <p className="text-slate-400">
+                  No bar data available for {symbol}
+                </p>
+                <p className="text-slate-500 text-sm mt-1">
+                  Import data to view charts
+                </p>
+              </div>
+            </div>
+          )}
+          <div ref={chartContainerRef} className="absolute inset-0" />
+        </div>
+
+        {/* Right panel - Setup Details */}
+        {setup && (
+          <div className="w-80 bg-slate-800 border-l border-slate-700 overflow-y-auto shrink-0">
+            {/* Trade Levels */}
+            <div className="p-4 border-b border-slate-700">
+              <h3 className="text-sm font-semibold text-slate-300 mb-3">
+                Trade Levels
+              </h3>
+              <div className="space-y-2">
+                <LevelRow label="Entry" value={setup.entry} color="text-indigo-400" />
+                <LevelRow label="Stop" value={setup.stop} color="text-red-400" />
+                <LevelRow label="TP1" value={setup.tp1} color="text-emerald-400" />
+                <LevelRow label="TP2" value={setup.tp2} color="text-emerald-400" />
+                <LevelRow label="Range High" value={setup.range_high} color="text-slate-400" />
+                <LevelRow label="Range Low" value={setup.range_low} color="text-slate-400" />
+                {setup.spring_low != null && (
+                  <LevelRow label="Spring Low" value={setup.spring_low} color="text-yellow-400" />
+                )}
+              </div>
+              {setup.entry && setup.stop && setup.tp1 && (
+                <div className="mt-3 pt-3 border-t border-slate-700">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-400">Risk/Reward</span>
+                    <span className="text-indigo-400 font-mono font-semibold">
+                      {(
+                        Math.abs(setup.tp1 - setup.entry) /
+                        Math.abs(setup.entry - setup.stop)
+                      ).toFixed(2)}
+                      :1
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Events */}
+            {setup.events && setup.events.length > 0 && (
+              <div className="p-4 border-b border-slate-700">
+                <h3 className="text-sm font-semibold text-slate-300 mb-3">
+                  Wyckoff Events
+                </h3>
+                <div className="space-y-2">
+                  {setup.events.map((ev, i) => (
+                    <EventRow key={i} event={ev} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Grade Checklist */}
+            {setup.checks && setup.checks.length > 0 && (
+              <div className="p-4">
+                <h3 className="text-sm font-semibold text-slate-300 mb-3">
+                  Grade Checklist
+                </h3>
+                <div className="space-y-1.5">
+                  {setup.checks.map((check, i) => (
+                    <CheckRow key={i} check={check} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function LevelRow({ label, value, color }: { label: string; value: number | null; color: string }) {
+  if (value == null) return null;
+  return (
+    <div className="flex justify-between items-center">
+      <span className="text-xs text-slate-400">{label}</span>
+      <span className={`text-xs font-mono font-medium ${color}`}>
+        {value >= 1 ? value.toFixed(2) : value.toFixed(4)}
+      </span>
+    </div>
+  );
+}
+
+function EventRow({ event }: { event: SetupEvent }) {
+  return (
+    <div className="flex items-center justify-between py-1">
+      <div className="flex items-center gap-2">
+        <div className="w-2 h-2 rounded-full" style={{ backgroundColor: getEventColor(event.kind) }} />
+        <span className="text-xs text-slate-300">{formatEventKind(event.kind)}</span>
+      </div>
+      <span className="text-xs text-slate-500 font-mono">{event.date}</span>
+    </div>
+  );
+}
+
+function CheckRow({ check }: { check: GradeCheck }) {
+  const icon =
+    check.passed === true ? (
+      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+    ) : check.passed === false ? (
+      <XCircle className="w-4 h-4 text-red-400" />
+    ) : (
+      <MinusCircle className="w-4 h-4 text-slate-500" />
+    );
+
+  return (
+    <div className="flex items-center gap-2">
+      {icon}
+      <span className={`text-xs ${check.passed === true ? "text-slate-300" : check.passed === false ? "text-red-400" : "text-slate-500"}`}>
+        {formatEventKind(check.name)}
+        {check.mandatory && <span className="text-yellow-500 ml-1">*</span>}
+      </span>
+      {check.value != null && (
+        <span className="text-xs text-slate-500 font-mono ml-auto">{check.value.toFixed(2)}</span>
+      )}
+    </div>
+  );
+}
+
+function getEventColor(kind: string): string {
+  const colors: Record<string, string> = {
+    selling_climax: "#ef4444",
+    automatic_rally: "#3b82f6",
+    secondary_test: "#f59e0b",
+    spring: "#a855f7",
+    test: "#8b5cf6",
+    sign_of_strength: "#22c55e",
+    last_point_of_support: "#10b981",
+    trigger: "#6366f1",
+    range_confirmed: "#06b6d4",
+    prior_decline: "#64748b",
+  };
+  return colors[kind] || "#64748b";
+}
+
+function eventLabel(kind: string): string {
+  const labels: Record<string, string> = {
+    selling_climax: "SC",
+    automatic_rally: "AR",
+    secondary_test: "ST",
+    spring: "SP",
+    test: "T",
+    sign_of_strength: "SOS",
+    last_point_of_support: "LPS",
+    trigger: "TR",
+    range_confirmed: "RC",
+    prior_decline: "PD",
+  };
+  return labels[kind] || kind.substring(0, 2).toUpperCase();
+}
+
+function formatEventKind(kind: string): string {
+  return kind
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}

@@ -1,0 +1,327 @@
+import { useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Filter,
+  RefreshCw,
+} from "lucide-react";
+import client, { getErrorMessage } from "../api/client";
+import type { Setup } from "../api/types";
+import { useToast } from "../components/Toast";
+
+type SortKey =
+  | "symbol"
+  | "direction"
+  | "status"
+  | "grade"
+  | "spring_type"
+  | "entry"
+  | "stop"
+  | "tp1"
+  | "tp2"
+  | "rr"
+  | "trigger_date";
+
+type SortDir = "asc" | "desc";
+
+const gradeColors: Record<string, string> = {
+  "A+": "text-emerald-400 bg-emerald-400/10",
+  A: "text-blue-400 bg-blue-400/10",
+  B: "text-yellow-400 bg-yellow-400/10",
+};
+
+const statusColors: Record<string, string> = {
+  triggered: "text-emerald-400 bg-emerald-400/10",
+  forming: "text-blue-400 bg-blue-400/10",
+  invalidated: "text-red-400 bg-red-400/10",
+  expired: "text-slate-400 bg-slate-400/10",
+};
+
+function computeRR(setup: Setup): number | null {
+  if (!setup.entry || !setup.stop || !setup.tp1) return null;
+  const risk = Math.abs(setup.entry - setup.stop);
+  if (risk === 0) return null;
+  const reward = Math.abs(setup.tp1 - setup.entry);
+  return Math.round((reward / risk) * 100) / 100;
+}
+
+function formatPrice(val: number | null): string {
+  if (val === null || val === undefined) return "-";
+  return val >= 1 ? val.toFixed(2) : val.toFixed(4);
+}
+
+export default function Screener() {
+  const [setups, setSetups] = useState<Setup[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [gradeFilter, setGradeFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("trigger_date");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const navigate = useNavigate();
+  const { showToast } = useToast();
+
+  const fetchSetups = async () => {
+    setLoading(true);
+    try {
+      const { data } = await client.get<Setup[]>("/screener/setups");
+      setSetups(data);
+    } catch (err) {
+      showToast(getErrorMessage(err), "error");
+      setSetups([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSetups();
+  }, []);
+
+  const filtered = useMemo(() => {
+    let result = [...setups];
+
+    if (statusFilter !== "all") {
+      result = result.filter((s) => s.status === statusFilter);
+    }
+    if (gradeFilter !== "all") {
+      result = result.filter((s) => s.grade === gradeFilter);
+    }
+    if (search) {
+      const q = search.toUpperCase();
+      result = result.filter((s) => s.symbol.toUpperCase().includes(q));
+    }
+
+    result.sort((a, b) => {
+      let aVal: string | number | null = null;
+      let bVal: string | number | null = null;
+
+      if (sortKey === "rr") {
+        aVal = computeRR(a);
+        bVal = computeRR(b);
+      } else {
+        aVal = a[sortKey] as string | number | null;
+        bVal = b[sortKey] as string | number | null;
+      }
+
+      if (aVal === null) return 1;
+      if (bVal === null) return -1;
+
+      if (typeof aVal === "string" && typeof bVal === "string") {
+        return sortDir === "asc"
+          ? aVal.localeCompare(bVal)
+          : bVal.localeCompare(aVal);
+      }
+
+      const diff = (aVal as number) - (bVal as number);
+      return sortDir === "asc" ? diff : -diff;
+    });
+
+    return result;
+  }, [setups, statusFilter, gradeFilter, search, sortKey, sortDir]);
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  };
+
+  const SortIcon = ({ col }: { col: SortKey }) => {
+    if (sortKey !== col) return <ArrowUpDown className="w-3 h-3 opacity-30" />;
+    return sortDir === "asc" ? (
+      <ArrowUp className="w-3 h-3 text-indigo-400" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-indigo-400" />
+    );
+  };
+
+  const columns: { key: SortKey; label: string }[] = [
+    { key: "symbol", label: "Symbol" },
+    { key: "direction", label: "Dir" },
+    { key: "status", label: "Status" },
+    { key: "grade", label: "Grade" },
+    { key: "spring_type", label: "Spring" },
+    { key: "entry", label: "Entry" },
+    { key: "stop", label: "Stop" },
+    { key: "tp1", label: "TP1" },
+    { key: "tp2", label: "TP2" },
+    { key: "rr", label: "R:R" },
+    { key: "trigger_date", label: "Trigger" },
+  ];
+
+  return (
+    <div className="p-6 h-full flex flex-col">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="text-xl font-semibold text-slate-100">Screener</h2>
+          <p className="text-sm text-slate-400">
+            {filtered.length} setup{filtered.length !== 1 ? "s" : ""} found
+          </p>
+        </div>
+        <button
+          onClick={fetchSetups}
+          className="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Filters */}
+      <div className="flex items-center gap-3 mb-4">
+        <Filter className="w-4 h-4 text-slate-400" />
+
+        <input
+          type="text"
+          placeholder="Search symbol..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-1.5 w-48 border border-slate-700 focus:outline-none focus:border-indigo-500 placeholder:text-slate-500"
+        />
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-1.5 border border-slate-700 focus:outline-none focus:border-indigo-500"
+        >
+          <option value="all">All Status</option>
+          <option value="forming">Forming</option>
+          <option value="triggered">Triggered</option>
+          <option value="invalidated">Invalidated</option>
+          <option value="expired">Expired</option>
+        </select>
+
+        <select
+          value={gradeFilter}
+          onChange={(e) => setGradeFilter(e.target.value)}
+          className="bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-1.5 border border-slate-700 focus:outline-none focus:border-indigo-500"
+        >
+          <option value="all">All Grades</option>
+          <option value="A+">A+</option>
+          <option value="A">A</option>
+          <option value="B">B</option>
+        </select>
+      </div>
+
+      {/* Table */}
+      <div className="flex-1 overflow-auto rounded-lg border border-slate-700">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-800 sticky top-0 z-10">
+            <tr>
+              {columns.map(({ key, label }) => (
+                <th
+                  key={key}
+                  onClick={() => toggleSort(key)}
+                  className="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 select-none"
+                >
+                  <div className="flex items-center gap-1">
+                    {label}
+                    <SortIcon col={key} />
+                  </div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            {loading ? (
+              <tr>
+                <td
+                  colSpan={columns.length}
+                  className="px-4 py-12 text-center text-slate-400"
+                >
+                  <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
+                  Loading setups...
+                </td>
+              </tr>
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={columns.length}
+                  className="px-4 py-12 text-center text-slate-500"
+                >
+                  No setups found. Adjust your filters or wait for new
+                  detections.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((setup, idx) => {
+                const rr = computeRR(setup);
+                return (
+                  <tr
+                    key={setup.id}
+                    onClick={() => navigate(`/chart/${setup.symbol}`)}
+                    className={`cursor-pointer transition-colors hover:bg-slate-700/50 ${
+                      idx % 2 === 0 ? "bg-slate-800/50" : "bg-slate-800/30"
+                    }`}
+                  >
+                    <td className="px-4 py-3 font-mono font-semibold text-slate-100">
+                      {setup.symbol}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`text-xs font-medium px-2 py-0.5 rounded ${
+                          setup.direction === "long"
+                            ? "text-emerald-400 bg-emerald-400/10"
+                            : "text-red-400 bg-red-400/10"
+                        }`}
+                      >
+                        {setup.direction.toUpperCase()}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`text-xs font-medium px-2 py-0.5 rounded ${
+                          statusColors[setup.status] ||
+                          "text-slate-400 bg-slate-400/10"
+                        }`}
+                      >
+                        {setup.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`text-xs font-bold px-2 py-0.5 rounded ${
+                          gradeColors[setup.grade || ""] ||
+                          "text-slate-400 bg-slate-400/10"
+                        }`}
+                      >
+                        {setup.grade || "-"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-slate-300">
+                      {setup.spring_type || "-"}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-slate-200">
+                      {formatPrice(setup.entry)}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-red-400">
+                      {formatPrice(setup.stop)}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-emerald-400">
+                      {formatPrice(setup.tp1)}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-emerald-400">
+                      {formatPrice(setup.tp2)}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-indigo-400">
+                      {rr !== null ? `${rr}:1` : "-"}
+                    </td>
+                    <td className="px-4 py-3 text-slate-400 text-xs">
+                      {setup.trigger_date || "-"}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

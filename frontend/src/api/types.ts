@@ -1,0 +1,138 @@
+export interface SetupEvent {
+  kind: string;
+  date: string;
+  confirmed_date: string | null;
+  price: number | null;
+}
+
+export interface GradeCheck {
+  name: string;
+  passed: boolean | null;
+  mandatory: boolean;
+  value: number | null;
+}
+
+export interface Setup {
+  id: string;
+  symbol: string;
+  direction: "long" | "short";
+  status: "forming" | "triggered" | "invalidated" | "expired";
+  spring_type: number | null;
+  grade: string | null;
+  alert_eligible: boolean;
+  range_low: number;
+  range_high: number;
+  spring_low: number | null;
+  entry: number | null;
+  stop: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  trigger_date: string | null;
+  rule_version: string;
+  events: SetupEvent[];
+  checks: GradeCheck[];
+  detected_session: string;
+  created_at: string;
+}
+
+export interface Bar {
+  session: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface JournalTrade {
+  id: string;
+  user_id: string;
+  setup_id: string | null;
+  symbol: string;
+  direction: "long" | "short";
+  entry_price: number;
+  exit_price: number | null;
+  stop_price: number;
+  size: number;
+  fees: number;
+  status: "open" | "closed";
+  pnl: number | null;
+  net_r: number | null;
+  notes: string | null;
+  tags: string[] | null;
+  opened_at: string;
+  closed_at: string | null;
+}
+
+export interface Watchlist {
+  id: string;
+  user_id: string;
+  name: string;
+  symbols: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SectorData {
+  symbol: string;
+  name: string;
+  strength_1m: number;
+  strength_3m: number;
+  strength_6m: number;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  account_size: number;
+  risk_percent: number;
+  role: string;
+  created_at: string;
+}
+
+export interface BacktestResult {
+  assumptions: Record<string, unknown>;
+  summary: BacktestSummaryRow[];
+  signals: BacktestSignal[];
+  untriggered: Record<string, unknown>[];
+}
+
+export interface BacktestSummaryRow {
+  dimension: string;
+  value: string;
+  triggered_setups: number;
+  resolved_trades: number;
+  tp1_before_stop_rate: number | null;
+  average_net_r: number | null;
+}
+
+export interface BacktestSignal {
+  setup: Record<string, unknown>;
+  levels?: Record<string, unknown>;
+  grade?: Record<string, unknown>;
+  trade: {
+    outcome: string;
+    entry_date?: string | null;
+    entry_fill?: number | null;
+    exit_date?: string | null;
+    exit_fill?: number | null;
+    net_r?: number | null;
+  };
+  level_error?: string;
+}
+
+export interface AlertConfig {
+  telegram_chat_id: string | null;
+  minimum_grade: string;
+  enabled: boolean;
+}
+
+export interface DashboardSummary {
+  total_setups: number;
+  setups_by_status: Record<string, number>;
+  open_trades: number;
+  total_pnl: number;
+  win_rate: number | null;
+  latest_bar_date: string | null;
+  symbols_count: number;
+}

@@ -1,0 +1,76 @@
+"""FastAPI application entry point with CORS, lifespan, and router registration."""
+
+import logging
+import time
+from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import settings
+from .database import engine
+from .models import Base
+from .routers import alerts, auth, backtest, chart, dashboard, data, journal, screener, sector, watchlist
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    datefmt="%Y-%m-%dT%H:%M:%S",
+)
+logger = logging.getLogger("setup_scanner")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """Create database tables on startup, dispose engine on shutdown."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    logger.info("Application started")
+    yield
+    logger.info("Application shutting down")
+    await engine.dispose()
+
+
+app = FastAPI(
+    title="Trading Setup Scanner",
+    description="Wyckoff spring detection, grading, journaling, and sector analysis",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# CORS -- allow the Vite dev server and any configured origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next) -> Response:  # type: ignore[no-untyped-def]
+    start = time.time()
+    response = await call_next(request)
+    duration = round((time.time() - start) * 1000)
+    logger.info("%s %s %s %dms", request.method, request.url.path, response.status_code, duration)
+    return response
+
+
+# Register routers
+app.include_router(auth.router)
+app.include_router(data.router)
+app.include_router(screener.router)
+app.include_router(chart.router)
+app.include_router(journal.router)
+app.include_router(sector.router)
+app.include_router(watchlist.router)
+app.include_router(backtest.router)
+app.include_router(alerts.router)
+app.include_router(dashboard.router)
+
+
+@app.get("/api/health")
+async def health():
+    """Simple liveness probe."""
+    return {"status": "ok"}
