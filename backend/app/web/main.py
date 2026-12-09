@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from .config import settings
 from .database import engine
@@ -22,11 +23,26 @@ logging.basicConfig(
 logger = logging.getLogger("setup_scanner")
 
 
+async def _apply_column_migrations(conn) -> None:
+    """Add columns that may be missing from existing tables.
+
+    SQLAlchemy's create_all only creates missing *tables*, not missing columns.
+    This runs idempotent ALTER TABLE ... ADD COLUMN IF NOT EXISTS statements
+    for any columns added after the initial schema was deployed.
+    """
+    migrations = [
+        "ALTER TABLE setup_records ADD COLUMN IF NOT EXISTS spring_high DOUBLE PRECISION",
+    ]
+    for sql in migrations:
+        await conn.execute(text(sql))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Create database tables on startup, dispose engine on shutdown."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await _apply_column_migrations(conn)
     if settings.scan_schedule_enabled:
         setup_scheduler(app)
     logger.info("Application started")
