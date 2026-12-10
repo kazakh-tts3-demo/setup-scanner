@@ -10,7 +10,7 @@ from statistics import mean
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from backend.app.market_data import Bar
+    from app.market_data import Bar
 
 
 @dataclass(frozen=True)

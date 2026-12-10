@@ -10,8 +10,8 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.market_data.files import read_csv
-from backend.app.market_data.providers import CCXTDaily, MassiveDaily
+from app.market_data.files import read_csv
+from app.market_data.providers import CCXTDaily, MassiveDaily
 
 from ..config import settings
 from ..deps import get_current_user, get_db

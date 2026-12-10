@@ -8,10 +8,10 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from backend.app.backtest.replay import ExecutionConfig
-from backend.app.backtest.report import build_report
-from backend.app.market_data import CCXTDaily, MassiveDaily, eligible_equities, read_csv, write_csv
-from backend.app.scanner import DetectorConfig, scan
+from app.backtest.replay import ExecutionConfig
+from app.backtest.report import build_report
+from app.market_data import CCXTDaily, MassiveDaily, eligible_equities, read_csv, write_csv
+from app.scanner import DetectorConfig, scan
 
 
 def json_value(value):
@@ -115,7 +115,7 @@ def massive_provider():
 
 
 def run_alerts(args, series, config):
-    from backend.app.alerts.workflow import prepare_alerts
+    from app.alerts.workflow import prepare_alerts
 
     session = args.session
     if session is None:
@@ -141,8 +141,8 @@ def run_alerts(args, series, config):
 
 
 def deliver_alerts(path, deliveries=()):
-    from backend.app.alerts.outbox import Outbox
-    from backend.app.alerts.telegram import TelegramClient
+    from app.alerts.outbox import Outbox
+    from app.alerts.telegram import TelegramClient
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:

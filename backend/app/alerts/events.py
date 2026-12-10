@@ -5,8 +5,8 @@ from datetime import date
 from hashlib import sha256
 import json
 
-from backend.app.scanner import Setup
-from backend.app.strategy import TradeLevels
+from app.scanner import Setup
+from app.strategy import TradeLevels
 
 
 @dataclass(frozen=True)

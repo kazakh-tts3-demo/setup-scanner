@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from math import isfinite
 
-from backend.app.market_data import Bar
+from app.market_data import Bar
 
 
 @dataclass(frozen=True)

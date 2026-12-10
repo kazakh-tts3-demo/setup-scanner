@@ -10,10 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.market_data.models import Bar as MarketBar
-from backend.app.scanner import DetectorConfig, ShortDetectorConfig, scan as run_scan, scan_short as run_short_scan
-from backend.app.strategy.levels import calculate_levels, calculate_short_levels
-from backend.app.strategy.grading import GradeInputs, grade_setup
+from app.market_data.models import Bar as MarketBar
+from app.scanner import DetectorConfig, ShortDetectorConfig, scan as run_scan, scan_short as run_short_scan
+from app.strategy.levels import calculate_levels, calculate_short_levels
+from app.strategy.grading import GradeInputs, grade_setup
 
 from ..config import settings
 from ..deps import get_current_user, get_db

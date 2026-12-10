@@ -3,9 +3,9 @@
 from datetime import date
 from urllib.parse import quote, urlsplit
 
-from backend.app.market_data import eligible_equities
-from backend.app.scanner import scan
-from backend.app.strategy.signal import evaluate_signal
+from app.market_data import eligible_equities
+from app.scanner import scan
+from app.strategy.signal import evaluate_signal
 
 from .events import derive_alert_events
 from .telegram import AlertMessage, format_alert

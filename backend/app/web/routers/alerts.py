@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.alerts.telegram import TelegramClient, TelegramError
+from app.alerts.telegram import TelegramClient, TelegramError
 
 from ..config import settings
 from ..deps import get_current_user, get_db

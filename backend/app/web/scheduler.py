@@ -10,10 +10,10 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.market_data.models import Bar as MarketBar
-from backend.app.scanner import DetectorConfig, ShortDetectorConfig, scan as run_scan, scan_short as run_short_scan
-from backend.app.strategy.grading import GradeInputs, grade_setup
-from backend.app.strategy.levels import calculate_levels, calculate_short_levels
+from app.market_data.models import Bar as MarketBar
+from app.scanner import DetectorConfig, ShortDetectorConfig, scan as run_scan, scan_short as run_short_scan
+from app.strategy.grading import GradeInputs, grade_setup
+from app.strategy.levels import calculate_levels, calculate_short_levels
 
 from .config import settings
 from .models import DailyBar, SetupRecord

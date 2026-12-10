@@ -5,8 +5,8 @@ from collections import defaultdict
 from dataclasses import asdict
 from statistics import mean
 
-from backend.app.scanner import scan
-from backend.app.strategy.signal import evaluate_signal
+from app.scanner import scan
+from app.strategy.signal import evaluate_signal
 
 from .replay import ExecutionConfig, simulate_trade
 

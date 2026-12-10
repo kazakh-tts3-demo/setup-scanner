@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.backtest.replay import ExecutionConfig
-from backend.app.backtest.report import build_report
-from backend.app.market_data.models import Bar as MarketBar
+from app.backtest.replay import ExecutionConfig
+from app.backtest.report import build_report
+from app.market_data.models import Bar as MarketBar
 
 from ..deps import get_current_user, get_db
 from ..models import DailyBar, User
