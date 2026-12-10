@@ -950,6 +950,34 @@ export default function Settings() {
             </div>
           </form>
         </div>
+        {/* ═══ Demo Data ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Database className="w-5 h-5 text-amber-400" />
+            <h3 className="text-lg font-semibold text-slate-100">Demo Data</h3>
+          </div>
+          <p className="text-sm text-slate-400 mb-4">
+            Populates the database with 10 symbols, ~1 year of price data, 8 setups, 10 journal trades, watchlists, price alerts, annotations, and more.
+          </p>
+          <button
+            onClick={async () => {
+              try {
+                const { data } = await client.post("/seed/demo-data");
+                showToast(
+                  `Demo data loaded: ${data.seeded.symbols} symbols, ${data.seeded.bars} bars, ${data.seeded.setups} setups, ${data.seeded.trades} trades`,
+                  "success"
+                );
+                fetchSymbols();
+              } catch (err: unknown) {
+                showToast(getErrorMessage(err), "error");
+              }
+            }}
+            className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 rounded-lg text-sm font-medium text-white transition-colors"
+          >
+            <Database className="w-4 h-4" />
+            Load Demo Data
+          </button>
+        </div>
       </div>
     </div>
   );

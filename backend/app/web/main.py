@@ -15,7 +15,7 @@ from .config import settings
 from .database import engine
 from .limiter import limiter
 from .models import Base
-from .routers import alerts, annotations, attribution, audit, auth, backtest, calendar, chart, correlation, dashboard, data, data_quality, earnings, export, journal, news, pipeline, price_alerts, reference, risk, screener, sector, sessions, totp, watchlist
+from .routers import alerts, annotations, attribution, audit, auth, backtest, calendar, chart, correlation, dashboard, data, data_quality, earnings, export, journal, news, pipeline, price_alerts, reference, risk, screener, sector, seed, sessions, totp, watchlist
 from .scheduler import setup_scheduler, shutdown_scheduler
 from .ws import manager
 
@@ -114,6 +114,7 @@ app.include_router(attribution.router)
 app.include_router(correlation.router)
 app.include_router(data_quality.router)
 app.include_router(totp.router)
+app.include_router(seed.router)
 
 
 @app.get("/api/health")

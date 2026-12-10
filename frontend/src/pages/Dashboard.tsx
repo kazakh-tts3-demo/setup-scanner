@@ -181,6 +181,28 @@ export default function Dashboard() {
             <Plus className="w-4 h-4" />
             New Trade
           </button>
+          <button
+            onClick={async () => {
+              try {
+                setLoading(true);
+                const { data } = await client.post("/seed/demo-data");
+                showToast(
+                  `Demo data loaded: ${data.seeded.symbols} symbols, ${data.seeded.bars} bars, ${data.seeded.setups} setups, ${data.seeded.trades} trades`,
+                  "success"
+                );
+                const { data: fresh } = await client.get<DashboardSummary>("/dashboard/summary");
+                setSummary(fresh);
+              } catch (err) {
+                showToast(getErrorMessage(err), "error");
+              } finally {
+                setLoading(false);
+              }
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 rounded-lg text-sm font-medium text-white transition-colors"
+          >
+            <Database className="w-4 h-4" />
+            Load Demo Data
+          </button>
         </div>
       </div>
     </div>
