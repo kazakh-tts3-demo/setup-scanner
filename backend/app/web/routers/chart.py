@@ -52,7 +52,7 @@ def _aggregate_bars(bars: list, period: str) -> list[dict]:
     return aggregated
 
 
-@router.get("/{symbol}/bars", response_model=list[BarOut])
+@router.get("/{symbol}/bars", summary="Get OHLCV bars for a symbol", response_model=list[BarOut])
 async def get_bars(
     symbol: str,
     start: date | None = Query(None),
@@ -120,7 +120,7 @@ async def get_symbol_setups(
     return result.scalars().all()
 
 
-@router.get("/{symbol}/relative-strength", response_model=list[RelativeStrengthPoint])
+@router.get("/{symbol}/relative-strength", summary="Relative strength vs benchmark", response_model=list[RelativeStrengthPoint])
 async def relative_strength(
     symbol: str,
     benchmark: str = Query("SPY"),
@@ -182,7 +182,7 @@ async def relative_strength(
     return points[-limit:]
 
 
-@router.get("/compare", response_model=list[ComparisonSeries])
+@router.get("/compare", summary="Compare multiple symbols (normalized)", response_model=list[ComparisonSeries])
 async def compare_symbols(
     symbols: str = Query(..., description="Comma-separated symbols, e.g. AAPL,MSFT,GOOG"),
     timeframe: str = Query("daily", pattern=r"^(daily|weekly|monthly)$"),

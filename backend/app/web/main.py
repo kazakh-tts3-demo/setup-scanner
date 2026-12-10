@@ -38,6 +38,15 @@ async def _apply_column_migrations(conn) -> None:
         "ALTER TABLE setup_records ADD COLUMN IF NOT EXISTS spring_high DOUBLE PRECISION",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(256)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN DEFAULT FALSE",
+        # Performance indexes
+        "CREATE INDEX IF NOT EXISTS ix_setup_records_status ON setup_records(status)",
+        "CREATE INDEX IF NOT EXISTS ix_setup_records_symbol ON setup_records(symbol)",
+        "CREATE INDEX IF NOT EXISTS ix_setup_records_grade ON setup_records(grade)",
+        "CREATE INDEX IF NOT EXISTS ix_journal_entries_user_status ON journal_entries(user_id, status)",
+        "CREATE INDEX IF NOT EXISTS ix_journal_entries_user_symbol ON journal_entries(user_id, symbol)",
+        "CREATE INDEX IF NOT EXISTS ix_audit_logs_user_created ON audit_logs(user_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_price_alerts_user_triggered ON price_alerts(user_id, triggered)",
+        "CREATE INDEX IF NOT EXISTS ix_daily_bars_symbol_session ON daily_bars(symbol, session)",
     ]
     for sql in migrations:
         await conn.execute(text(sql))
@@ -60,9 +69,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(
-    title="Trading Setup Scanner",
-    description="Wyckoff spring detection, grading, journaling, and sector analysis",
+    title="Setup Scanner API",
+    description=(
+        "Wyckoff Pattern Detection & Trading Journal API.\n\n"
+        "Detects accumulation springs and distribution upthrusts, grades setups (A+ to C), "
+        "manages a trading journal with performance analytics, and provides portfolio risk analysis.\n\n"
+        "**Key features:** Pattern scanning, trade journaling, equity curves, position sizing, "
+        "price alerts, correlation matrix, multi-chart views, 2FA authentication."
+    ),
     version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
     lifespan=lifespan,
 )
 

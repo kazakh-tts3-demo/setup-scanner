@@ -810,7 +810,7 @@ export default function Settings() {
                 setDqLoading(true);
                 setDqReport(null);
                 try {
-                  const { data } = await client.get(`/data-quality/${dqSymbol}`);
+                  const { data } = await client.get("/data-quality");
                   setDqReport(data);
                 } catch {
                   setDqReport(null);
@@ -845,7 +845,7 @@ export default function Settings() {
                   <p className="text-xs font-medium text-slate-400 mb-2">Issues Found</p>
                   <div className="space-y-1">
                     {dqReport.issues.map((issue, i) => (
-                      <div key={i} className={`text-xs px-3 py-2 rounded ${issue.severity === "error" ? "bg-red-500/10 text-red-400" : "bg-amber-500/10 text-amber-400"}`}>
+                      <div key={i} className={`text-xs px-3 py-2 rounded ${issue.severity === "high" ? "bg-red-500/10 text-red-400" : "bg-amber-500/10 text-amber-400"}`}>
                         {issue.description}
                       </div>
                     ))}

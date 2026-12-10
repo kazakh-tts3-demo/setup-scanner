@@ -61,7 +61,7 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="p-6 h-full overflow-auto">
+    <div className="p-3 sm:p-6 h-full overflow-auto">
       {/* Header */}
       <div className="mb-6">
         <h2 className="text-xl font-semibold text-slate-100">Dashboard</h2>

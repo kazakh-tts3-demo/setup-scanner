@@ -24,7 +24,7 @@ from ..schemas import BulkIds, PositionSize, ScanRequest, ScanResult, ScheduleIn
 router = APIRouter(prefix="/api/screener", tags=["screener"])
 
 
-@router.get("/setups", response_model=list[SetupOut])
+@router.get("/setups", summary="List detected Wyckoff setups", response_model=list[SetupOut])
 async def list_setups(
     response: Response,
     status_filter: str | None = Query(None, alias="status"),
@@ -76,7 +76,7 @@ async def get_setup(
     return setup
 
 
-@router.post("/scan", response_model=ScanResult, status_code=status.HTTP_201_CREATED)
+@router.post("/scan", summary="Run Wyckoff pattern scanner", response_model=ScanResult, status_code=status.HTTP_201_CREATED)
 async def trigger_scan(
     body: ScanRequest,
     db: AsyncSession = Depends(get_db),
@@ -262,7 +262,7 @@ async def get_schedule(
     return ScheduleInfo(enabled=True, next_run=next_run, cron=cron_str)
 
 
-@router.get("/position-size", response_model=PositionSize)
+@router.get("/position-size", summary="Calculate position size from risk", response_model=PositionSize)
 async def position_size(
     entry: float = Query(..., gt=0),
     stop: float = Query(..., gt=0),

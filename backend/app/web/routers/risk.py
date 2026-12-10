@@ -15,7 +15,7 @@ from ..schemas import PositionConcentration, RiskSummary, SectorExposure
 router = APIRouter(prefix="/api/risk", tags=["risk"])
 
 
-@router.get("/summary", response_model=RiskSummary)
+@router.get("/summary", summary="Portfolio risk analysis (exposure, VaR, concentration)", response_model=RiskSummary)
 async def risk_summary(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),

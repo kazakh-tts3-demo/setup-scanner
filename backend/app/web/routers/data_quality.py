@@ -13,7 +13,7 @@ from ..schemas import DataQualityIssue, DataQualityReport
 router = APIRouter(prefix="/api/data-quality", tags=["data-quality"])
 
 
-@router.get("", response_model=DataQualityReport)
+@router.get("", summary="Check data quality across all symbols", response_model=DataQualityReport)
 async def check_data_quality(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

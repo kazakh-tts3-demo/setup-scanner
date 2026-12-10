@@ -555,9 +555,9 @@ export default function Journal() {
   ).length;
 
   return (
-    <div className="p-6 h-full flex flex-col">
+    <div className="p-3 sm:p-6 h-full flex flex-col">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-100">
             Trade Journal
@@ -566,7 +566,7 @@ export default function Journal() {
             Track and analyze your trades
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {selectedIds.size > 0 && (
             <>
               <span className="text-xs text-slate-400">{selectedIds.size} selected</span>
@@ -791,7 +791,7 @@ export default function Journal() {
       )}
 
       {/* Filters */}
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
         <select
           value={statusFilter}
           onChange={(e) =>

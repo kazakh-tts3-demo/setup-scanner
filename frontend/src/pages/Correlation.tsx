@@ -30,9 +30,8 @@ export default function Correlation() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await client.post<CorrelationResult>("/correlation", {
-        symbols: selected,
-        lookback,
+      const { data } = await client.get<CorrelationResult>("/correlation", {
+        params: { symbols: selected.join(",") },
       });
       setResult(data);
     } catch (err) {

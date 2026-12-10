@@ -16,7 +16,7 @@ from ..schemas import AdvancedStats, BulkClose, BulkIds, JournalCreate, JournalO
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
 
-@router.get("/trades", response_model=list[JournalOut])
+@router.get("/trades", summary="List journal trades", response_model=list[JournalOut])
 async def list_trades(
     response: Response,
     status_filter: str | None = Query(None, alias="status"),
@@ -51,7 +51,7 @@ async def list_trades(
     return result.scalars().all()
 
 
-@router.post("/trades", response_model=JournalOut, status_code=status.HTTP_201_CREATED)
+@router.post("/trades", summary="Create a new trade", response_model=JournalOut, status_code=status.HTTP_201_CREATED)
 async def create_trade(
     body: JournalCreate,
     db: AsyncSession = Depends(get_db),
@@ -157,7 +157,7 @@ async def delete_trade(
     await db.flush()
 
 
-@router.get("/stats", response_model=JournalStats)
+@router.get("/stats", summary="Basic trade statistics", response_model=JournalStats)
 async def trade_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -246,7 +246,7 @@ async def trade_stats(
     )
 
 
-@router.get("/stats/advanced", response_model=AdvancedStats)
+@router.get("/stats/advanced", summary="Advanced analytics (Sharpe, drawdown, R-distribution)", response_model=AdvancedStats)
 async def advanced_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -366,7 +366,7 @@ async def advanced_stats(
     )
 
 
-@router.get("/stats/pattern-performance", response_model=PatternPerformance)
+@router.get("/stats/pattern-performance", summary="Win rate by pattern grade/direction", response_model=PatternPerformance)
 async def pattern_performance(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),

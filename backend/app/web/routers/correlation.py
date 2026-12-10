@@ -11,7 +11,7 @@ from ..schemas import CorrelationMatrix
 router = APIRouter(prefix="/api/correlation", tags=["correlation"])
 
 
-@router.get("", response_model=CorrelationMatrix)
+@router.get("", summary="Correlation matrix for symbols", response_model=CorrelationMatrix)
 async def get_correlation(
     symbols: str = Query(..., description="Comma-separated symbols"),
     current_user: User = Depends(get_current_user),

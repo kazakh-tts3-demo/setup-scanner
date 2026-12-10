@@ -36,7 +36,7 @@ def _create_session_record(db, user_id, jti, request):
     db.add(session)
 
 
-@router.post("/register", response_model=AuthToken, status_code=status.HTTP_201_CREATED)
+@router.post("/register", summary="Create a new account", response_model=AuthToken, status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 async def register(request: Request, body: AuthRegister, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == body.email))
@@ -61,7 +61,7 @@ async def register(request: Request, body: AuthRegister, db: AsyncSession = Depe
     return AuthToken(access_token=token)
 
 
-@router.post("/login", response_model=AuthToken)
+@router.post("/login", summary="Authenticate and get access token", response_model=AuthToken)
 @limiter.limit("10/minute")
 async def login(request: Request, body: AuthLogin, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == body.email))
