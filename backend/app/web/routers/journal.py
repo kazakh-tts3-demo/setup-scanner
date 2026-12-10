@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import get_current_user, get_db
 from ..models import JournalEntry, SetupRecord, User
-from ..schemas import JournalCreate, JournalOut, JournalStats, JournalUpdate
+from ..schemas import AdvancedStats, BulkClose, BulkIds, JournalCreate, JournalOut, JournalStats, JournalUpdate
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
@@ -244,6 +244,167 @@ async def trade_stats(
         by_grade=by_grade if by_grade else None,
         by_direction=by_direction if by_direction else None,
     )
+
+
+@router.get("/stats/advanced", response_model=AdvancedStats)
+async def advanced_stats(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Compute advanced portfolio statistics."""
+    from collections import defaultdict
+    from math import sqrt
+    from statistics import mean, stdev
+
+    result = await db.execute(
+        select(JournalEntry)
+        .where(
+            JournalEntry.user_id == current_user.id,
+            JournalEntry.status == "closed",
+        )
+        .order_by(JournalEntry.closed_at.asc())
+    )
+    closed = result.scalars().all()
+
+    if not closed:
+        return AdvancedStats(
+            sharpe_ratio=None,
+            max_drawdown_pct=None,
+            monthly_returns={},
+            r_distribution={},
+            best_trade=None,
+            worst_trade=None,
+            avg_win=None,
+            avg_loss=None,
+            consecutive_wins=0,
+            consecutive_losses=0,
+        )
+
+    account_size = current_user.account_size or 100_000
+
+    # Monthly returns
+    monthly_pnl: dict[str, float] = defaultdict(float)
+    for t in closed:
+        if t.closed_at and t.pnl is not None:
+            key = t.closed_at.strftime("%Y-%m")
+            monthly_pnl[key] += t.pnl
+    monthly_returns = {k: round(v / account_size * 100, 4) for k, v in sorted(monthly_pnl.items())}
+
+    # Sharpe ratio
+    sharpe_ratio = None
+    if len(monthly_returns) >= 3:
+        vals = list(monthly_returns.values())
+        m = mean(vals)
+        s = stdev(vals)
+        if s > 0:
+            sharpe_ratio = round(m / s * sqrt(12), 4)
+
+    # Max drawdown %
+    cum_pnl = 0.0
+    peak = 0.0
+    max_dd_pct = 0.0
+    for t in closed:
+        cum_pnl += t.pnl or 0
+        peak = max(peak, cum_pnl)
+        if peak > 0:
+            dd_pct = (cum_pnl - peak) / peak * 100
+            max_dd_pct = min(max_dd_pct, dd_pct)
+
+    # R-distribution
+    buckets = {"<-3R": 0, "-3R to -2R": 0, "-2R to -1R": 0, "-1R to 0R": 0,
+               "0R to 1R": 0, "1R to 2R": 0, "2R to 3R": 0, ">3R": 0}
+    for t in closed:
+        r = t.net_r
+        if r is None:
+            continue
+        if r < -3:
+            buckets["<-3R"] += 1
+        elif r < -2:
+            buckets["-3R to -2R"] += 1
+        elif r < -1:
+            buckets["-2R to -1R"] += 1
+        elif r < 0:
+            buckets["-1R to 0R"] += 1
+        elif r < 1:
+            buckets["0R to 1R"] += 1
+        elif r < 2:
+            buckets["1R to 2R"] += 1
+        elif r < 3:
+            buckets["2R to 3R"] += 1
+        else:
+            buckets[">3R"] += 1
+
+    pnls = [t.pnl for t in closed if t.pnl is not None]
+    wins = [p for p in pnls if p > 0]
+    losses = [p for p in pnls if p < 0]
+
+    # Consecutive wins/losses
+    max_wins = max_losses = cur_wins = cur_losses = 0
+    for t in closed:
+        if t.pnl is not None and t.pnl > 0:
+            cur_wins += 1
+            cur_losses = 0
+            max_wins = max(max_wins, cur_wins)
+        elif t.pnl is not None and t.pnl < 0:
+            cur_losses += 1
+            cur_wins = 0
+            max_losses = max(max_losses, cur_losses)
+        else:
+            cur_wins = cur_losses = 0
+
+    return AdvancedStats(
+        sharpe_ratio=sharpe_ratio,
+        max_drawdown_pct=round(max_dd_pct, 2) if max_dd_pct < 0 else None,
+        monthly_returns=monthly_returns,
+        r_distribution=buckets,
+        best_trade=max(pnls) if pnls else None,
+        worst_trade=min(pnls) if pnls else None,
+        avg_win=round(mean(wins), 2) if wins else None,
+        avg_loss=round(mean(losses), 2) if losses else None,
+        consecutive_wins=max_wins,
+        consecutive_losses=max_losses,
+    )
+
+
+@router.post("/trades/bulk-delete", status_code=status.HTTP_204_NO_CONTENT)
+async def bulk_delete_trades(
+    body: BulkIds,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Delete multiple trades by ID (user-scoped)."""
+    from sqlalchemy import delete
+    await db.execute(
+        delete(JournalEntry).where(
+            JournalEntry.id.in_(body.ids),
+            JournalEntry.user_id == current_user.id,
+        )
+    )
+    await db.flush()
+
+
+@router.post("/trades/bulk-close", status_code=status.HTTP_200_OK)
+async def bulk_close_trades(
+    body: BulkClose,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Close multiple open trades with a given exit price."""
+    result = await db.execute(
+        select(JournalEntry).where(
+            JournalEntry.id.in_(body.ids),
+            JournalEntry.user_id == current_user.id,
+            JournalEntry.status == "open",
+        )
+    )
+    trades = result.scalars().all()
+    for entry in trades:
+        entry.exit_price = body.exit_price
+        entry.status = "closed"
+        entry.closed_at = datetime.now(timezone.utc)
+        _compute_pnl(entry)
+    await db.flush()
+    return {"closed": len(trades)}
 
 
 def _compute_pnl(entry: JournalEntry) -> None:

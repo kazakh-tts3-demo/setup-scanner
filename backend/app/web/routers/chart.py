@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import get_current_user, get_db
 from ..models import DailyBar, SetupRecord, User
-from ..schemas import BarOut, SetupOut
+from ..schemas import BarOut, RelativeStrengthPoint, SetupOut
 
 router = APIRouter(prefix="/api/chart", tags=["chart"])
 
@@ -118,3 +118,65 @@ async def get_symbol_setups(
 
     result = await db.execute(query)
     return result.scalars().all()
+
+
+@router.get("/{symbol}/relative-strength", response_model=list[RelativeStrengthPoint])
+async def relative_strength(
+    symbol: str,
+    benchmark: str = Query("SPY"),
+    timeframe: str = Query("daily", pattern=r"^(daily|weekly|monthly)$"),
+    limit: int = Query(500, ge=1, le=5000),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Compute relative strength of symbol vs benchmark, normalized to 100."""
+    sym = symbol.upper()
+    bench = benchmark.upper()
+
+    sym_result = await db.execute(
+        select(DailyBar)
+        .where(DailyBar.symbol == sym)
+        .order_by(DailyBar.session.asc())
+        .limit(limit * 2)
+    )
+    sym_bars = sym_result.scalars().all()
+
+    bench_result = await db.execute(
+        select(DailyBar)
+        .where(DailyBar.symbol == bench)
+        .order_by(DailyBar.session.asc())
+        .limit(limit * 2)
+    )
+    bench_bars = bench_result.scalars().all()
+
+    if not sym_bars or not bench_bars:
+        raise HTTPException(status_code=404, detail="Insufficient data for relative strength")
+
+    bench_map = {b.session: b.close for b in bench_bars}
+
+    points: list[dict] = []
+    first_ratio = None
+    for bar in sym_bars:
+        bench_close = bench_map.get(bar.session)
+        if bench_close is None or bench_close == 0:
+            continue
+        ratio = bar.close / bench_close
+        if first_ratio is None:
+            first_ratio = ratio
+        normalized = (ratio / first_ratio) * 100
+        points.append({"session": bar.session, "value": round(normalized, 4)})
+
+    if timeframe != "daily" and points:
+        from collections import OrderedDict
+        groups: OrderedDict[str, list] = OrderedDict()
+        for pt in points:
+            s = pt["session"]
+            if timeframe == "weekly":
+                iso = s.isocalendar()
+                key = f"{iso[0]}-W{iso[1]:02d}"
+            else:
+                key = f"{s.year}-{s.month:02d}"
+            groups.setdefault(key, []).append(pt)
+        points = [group[-1] for group in groups.values()]
+
+    return points[-limit:]

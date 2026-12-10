@@ -12,6 +12,9 @@ import {
   Download,
   ChevronDown,
   ChevronUp,
+  Calculator,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import {
   createChart,
@@ -23,7 +26,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import client, { getErrorMessage, downloadFile } from "../api/client";
-import type { JournalTrade } from "../api/types";
+import type { JournalTrade, AdvancedStats, PositionSize } from "../api/types";
 import { useToast } from "../components/Toast";
 import Pagination from "../components/Pagination";
 
@@ -77,6 +80,17 @@ export default function Journal() {
   const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState(0);
 
+  // Advanced stats
+  const [advancedStats, setAdvancedStats] = useState<AdvancedStats | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  // Bulk selection
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+
+  // Position sizing in modal
+  const [modalPosSize, setModalPosSize] = useState<PositionSize | null>(null);
+
   // Equity curve chart refs
   const equityContainerRef = useRef<HTMLDivElement>(null);
   const equityChartRef = useRef<IChartApi | null>(null);
@@ -106,6 +120,31 @@ export default function Journal() {
       setSearchParams({}, { replace: true });
     }
   }, []);
+
+  // Fetch advanced stats
+  useEffect(() => {
+    if (!showAdvanced) return;
+    client
+      .get<AdvancedStats>("/journal/stats/advanced")
+      .then(({ data }) => setAdvancedStats(data))
+      .catch(() => setAdvancedStats(null));
+  }, [showAdvanced, trades]);
+
+  // Position sizing in modal
+  useEffect(() => {
+    const entry = parseFloat(form.entry_price);
+    const stop = parseFloat(form.stop_price);
+    if (!entry || !stop || entry === stop) {
+      setModalPosSize(null);
+      return;
+    }
+    client
+      .get<PositionSize>("/screener/position-size", {
+        params: { entry, stop },
+      })
+      .then(({ data }) => setModalPosSize(data))
+      .catch(() => setModalPosSize(null));
+  }, [form.entry_price, form.stop_price]);
 
   const fetchTrades = async () => {
     setLoading(true);
@@ -463,6 +502,54 @@ export default function Journal() {
     }
   };
 
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === filtered.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filtered.map((t) => t.id)));
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      await client.post("/journal/trades/bulk-delete", {
+        ids: Array.from(selectedIds),
+      });
+      showToast(`Deleted ${selectedIds.size} trades`, "success");
+      setSelectedIds(new Set());
+      fetchTrades();
+    } catch (err) {
+      showToast(getErrorMessage(err), "error");
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const handleBulkClose = async () => {
+    if (selectedIds.size === 0) return;
+    try {
+      await client.post("/journal/trades/bulk-close", {
+        ids: Array.from(selectedIds),
+      });
+      showToast(`Closed ${selectedIds.size} trades`, "success");
+      setSelectedIds(new Set());
+      fetchTrades();
+    } catch (err) {
+      showToast(getErrorMessage(err), "error");
+    }
+  };
+
   const closedTradeCount = trades.filter(
     (t) => t.status === "closed" && t.pnl !== null
   ).length;
@@ -480,6 +567,26 @@ export default function Journal() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {selectedIds.size > 0 && (
+            <>
+              <span className="text-xs text-slate-400">{selectedIds.size} selected</span>
+              <button
+                onClick={handleBulkClose}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 rounded-lg text-xs font-medium text-emerald-400 transition-colors"
+              >
+                <CloseIcon className="w-3.5 h-3.5" />
+                Close
+              </button>
+              <button
+                onClick={handleBulkDelete}
+                disabled={bulkDeleting}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600/20 hover:bg-red-600/30 rounded-lg text-xs font-medium text-red-400 transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {bulkDeleting ? "Deleting..." : "Delete"}
+              </button>
+            </>
+          )}
           <button
             onClick={() =>
               downloadFile("/export/trades?format=csv", "trades.csv")
@@ -541,6 +648,95 @@ export default function Journal() {
           color={stats.profitFactor >= 1 ? "text-emerald-400" : "text-red-400"}
         />
       </div>
+
+      {/* Advanced Stats */}
+      {stats.totalTrades > 0 && (
+        <div className="mb-4">
+          <button
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-sm text-slate-300 border border-slate-700 transition-colors mb-3"
+          >
+            <Calculator className="w-4 h-4" />
+            {showAdvanced ? "Hide Advanced Stats" : "Show Advanced Stats"}
+          </button>
+          {showAdvanced && advancedStats && (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <StatCard
+                label="Sharpe Ratio"
+                value={advancedStats.sharpe_ratio?.toFixed(2) ?? "N/A"}
+                icon={<TrendingUp className="w-4 h-4" />}
+                color={
+                  (advancedStats.sharpe_ratio ?? 0) >= 1
+                    ? "text-emerald-400"
+                    : "text-yellow-400"
+                }
+              />
+              <StatCard
+                label="Max Drawdown %"
+                value={
+                  advancedStats.max_drawdown_pct != null
+                    ? `${advancedStats.max_drawdown_pct.toFixed(1)}%`
+                    : "N/A"
+                }
+                icon={<TrendingDown className="w-4 h-4" />}
+                color="text-red-400"
+              />
+              <StatCard
+                label="Best Trade"
+                value={
+                  advancedStats.best_trade != null
+                    ? `$${advancedStats.best_trade.toFixed(2)}`
+                    : "N/A"
+                }
+                icon={<TrendingUp className="w-4 h-4" />}
+                color="text-emerald-400"
+              />
+              <StatCard
+                label="Worst Trade"
+                value={
+                  advancedStats.worst_trade != null
+                    ? `$${advancedStats.worst_trade.toFixed(2)}`
+                    : "N/A"
+                }
+                icon={<TrendingDown className="w-4 h-4" />}
+                color="text-red-400"
+              />
+              <StatCard
+                label="Avg Win"
+                value={
+                  advancedStats.avg_win != null
+                    ? `$${advancedStats.avg_win.toFixed(2)}`
+                    : "N/A"
+                }
+                icon={<TrendingUp className="w-4 h-4" />}
+                color="text-emerald-400"
+              />
+              <StatCard
+                label="Avg Loss"
+                value={
+                  advancedStats.avg_loss != null
+                    ? `$${advancedStats.avg_loss.toFixed(2)}`
+                    : "N/A"
+                }
+                icon={<TrendingDown className="w-4 h-4" />}
+                color="text-red-400"
+              />
+              <StatCard
+                label="Win Streak"
+                value={advancedStats.consecutive_wins.toString()}
+                icon={<BarChart3 className="w-4 h-4" />}
+                color="text-emerald-400"
+              />
+              <StatCard
+                label="Loss Streak"
+                value={advancedStats.consecutive_losses.toString()}
+                icon={<BarChart3 className="w-4 h-4" />}
+                color="text-red-400"
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Equity Curve & Drawdown Charts */}
       {closedTradeCount > 0 && (
@@ -617,6 +813,15 @@ export default function Journal() {
         <table className="w-full text-sm">
           <thead className="bg-slate-800 sticky top-0 z-10">
             <tr>
+              <th className="px-3 py-3 w-10">
+                <button onClick={toggleSelectAll} className="text-slate-400 hover:text-slate-200">
+                  {selectedIds.size === filtered.length && filtered.length > 0 ? (
+                    <CheckSquare className="w-4 h-4 text-indigo-400" />
+                  ) : (
+                    <Square className="w-4 h-4" />
+                  )}
+                </button>
+              </th>
               {[
                 "Symbol",
                 "Dir",
@@ -643,7 +848,7 @@ export default function Journal() {
             {loading ? (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-4 py-12 text-center text-slate-400"
                 >
                   Loading trades...
@@ -652,7 +857,7 @@ export default function Journal() {
             ) : filtered.length === 0 ? (
               <tr>
                 <td
-                  colSpan={11}
+                  colSpan={12}
                   className="px-4 py-12 text-center text-slate-500"
                 >
                   No trades recorded yet. Click "New Trade" to get started.
@@ -666,6 +871,15 @@ export default function Journal() {
                     idx % 2 === 0 ? "bg-slate-800/50" : "bg-slate-800/30"
                   }`}
                 >
+                  <td className="px-3 py-3 w-10">
+                    <button onClick={() => toggleSelect(trade.id)} className="text-slate-400 hover:text-slate-200">
+                      {selectedIds.has(trade.id) ? (
+                        <CheckSquare className="w-4 h-4 text-indigo-400" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                  </td>
                   <td className="px-4 py-3 font-mono font-semibold text-slate-100">
                     {trade.symbol}
                   </td>
@@ -969,6 +1183,47 @@ export default function Journal() {
                   </select>
                 </div>
               </div>
+
+              {/* Position Size Helper */}
+              {modalPosSize && (
+                <div className="bg-cyan-400/5 border border-cyan-400/20 rounded-lg p-3">
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <Calculator className="w-3.5 h-3.5 text-cyan-400" />
+                    <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wider">
+                      Suggested Position Size
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-400">Shares</span>
+                      <p className="font-mono font-semibold text-cyan-400">
+                        {modalPosSize.shares.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Risk $</span>
+                      <p className="font-mono font-semibold text-red-400">
+                        ${modalPosSize.risk_dollars.toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Position Value</span>
+                      <p className="font-mono font-semibold text-slate-200">
+                        ${modalPosSize.position_value.toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                  {!form.size && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, size: String(modalPosSize.shares) })}
+                      className="mt-2 text-xs text-cyan-400 hover:text-cyan-300 underline"
+                    >
+                      Use suggested size
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">

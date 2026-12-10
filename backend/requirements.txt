@@ -10,3 +10,4 @@ pydantic-settings
 email-validator
 httpx
 apscheduler
+slowapi

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Upload, Trash2, Save, Key, Database, Loader2, X, Download, Calendar } from "lucide-react";
+import { Upload, Trash2, Save, Key, Database, Loader2, X, Download, Calendar, SlidersHorizontal } from "lucide-react";
 import client, { getErrorMessage } from "../api/client";
 import type { User } from "../api/types";
 import { useToast } from "../components/Toast";
@@ -57,6 +57,12 @@ export default function Settings() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  /* ── Scan Configuration ── */
+  const [scanLookback, setScanLookback] = useState(() => localStorage.getItem("scan_lookback") || "120");
+  const [scanVolumeFactor, setScanVolumeFactor] = useState(() => localStorage.getItem("scan_volume_factor") || "1.5");
+  const [scanAtrMultiple, setScanAtrMultiple] = useState(() => localStorage.getItem("scan_atr_multiple") || "2.0");
+  const [scanSaved, setScanSaved] = useState(false);
 
   const { showToast } = useToast();
 
@@ -648,6 +654,101 @@ export default function Settings() {
                   <Calendar className="w-4 h-4" />
                 )}
                 {fetchingSession ? "Fetching..." : "Fetch Session"}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* ═══ Scan Configuration ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <SlidersHorizontal className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-lg font-semibold text-slate-100">
+              Scan Configuration
+            </h3>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              localStorage.setItem("scan_lookback", scanLookback);
+              localStorage.setItem("scan_volume_factor", scanVolumeFactor);
+              localStorage.setItem("scan_atr_multiple", scanAtrMultiple);
+              setScanSaved(true);
+              setTimeout(() => setScanSaved(false), 2000);
+            }}
+            className="space-y-4"
+          >
+            <div className="grid grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Lookback (days)
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  min="30"
+                  max="500"
+                  required
+                  value={scanLookback}
+                  onChange={(e) => setScanLookback(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  How many bars to analyze
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Volume Factor
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  max="10"
+                  required
+                  value={scanVolumeFactor}
+                  onChange={(e) => setScanVolumeFactor(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  Climax volume multiplier
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  ATR Multiple
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  max="10"
+                  required
+                  value={scanAtrMultiple}
+                  onChange={(e) => setScanAtrMultiple(e.target.value)}
+                  className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  Stop distance in ATR
+                </p>
+              </div>
+            </div>
+
+            {scanSaved && (
+              <p className="text-sm text-emerald-400">
+                Scan configuration saved.
+              </p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium text-white transition-colors"
+              >
+                <Save className="w-4 h-4" />
+                Save Scan Config
               </button>
             </div>
           </form>

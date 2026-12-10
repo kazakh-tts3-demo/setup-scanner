@@ -19,7 +19,7 @@ from ..config import settings
 from ..deps import get_current_user, get_db
 from ..models import DailyBar, SetupRecord, User
 from ..scheduler import get_scheduler
-from ..schemas import ScanRequest, ScanResult, ScheduleInfo, SetupOut
+from ..schemas import BulkIds, PositionSize, ScanRequest, ScanResult, ScheduleInfo, SetupOut
 
 router = APIRouter(prefix="/api/screener", tags=["screener"])
 
@@ -113,8 +113,18 @@ async def trigger_scan(
         series.setdefault(row.symbol, []).append(bar)
 
     created: list[SetupRecord] = []
-    long_config = DetectorConfig()
-    short_config = ShortDetectorConfig()
+    if body.config:
+        long_config = DetectorConfig(
+            lookback=body.config.lookback,
+            volume_factor=body.config.volume_factor,
+        )
+        short_config = ShortDetectorConfig(
+            lookback=body.config.lookback,
+            volume_factor=body.config.volume_factor,
+        )
+    else:
+        long_config = DetectorConfig()
+        short_config = ShortDetectorConfig()
 
     for symbol, bars in sorted(series.items()):
         if not bars or bars[-1].session != session:
@@ -250,3 +260,58 @@ async def get_schedule(
         next_run = job.next_run_time.isoformat()
 
     return ScheduleInfo(enabled=True, next_run=next_run, cron=cron_str)
+
+
+@router.get("/position-size", response_model=PositionSize)
+async def position_size(
+    entry: float = Query(..., gt=0),
+    stop: float = Query(..., gt=0),
+    account_size: float | None = Query(None, gt=0),
+    risk_percent: float | None = Query(None, gt=0, le=100),
+    current_user: User = Depends(get_current_user),
+):
+    """Calculate position size based on account risk parameters."""
+    acct = account_size if account_size is not None else current_user.account_size
+    risk_pct = risk_percent if risk_percent is not None else current_user.risk_percent
+    risk_dollars = acct * (risk_pct / 100)
+    risk_per_share = abs(entry - stop)
+    if risk_per_share == 0:
+        raise HTTPException(status_code=400, detail="Entry and stop cannot be equal")
+    import math
+    shares = math.floor(risk_dollars / risk_per_share)
+    return PositionSize(
+        shares=shares,
+        risk_dollars=round(risk_dollars, 2),
+        position_value=round(shares * entry, 2),
+        risk_per_share=round(risk_per_share, 4),
+    )
+
+
+@router.post("/setups/bulk-delete", status_code=status.HTTP_204_NO_CONTENT)
+async def bulk_delete_setups(
+    body: BulkIds,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Delete multiple setups by ID."""
+    from sqlalchemy import delete
+    await db.execute(
+        delete(SetupRecord).where(SetupRecord.id.in_(body.ids))
+    )
+    await db.flush()
+
+
+@router.post("/setups/bulk-archive", status_code=status.HTTP_204_NO_CONTENT)
+async def bulk_archive_setups(
+    body: BulkIds,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Archive multiple setups by setting status to 'archived'."""
+    from sqlalchemy import update
+    await db.execute(
+        update(SetupRecord)
+        .where(SetupRecord.id.in_(body.ids))
+        .values(status="archived")
+    )
+    await db.flush()

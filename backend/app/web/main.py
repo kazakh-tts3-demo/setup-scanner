@@ -7,12 +7,15 @@ from collections.abc import AsyncGenerator
 
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
+from slowapi import _rate_limit_exceeded_handler
 from sqlalchemy import text
 
 from .config import settings
 from .database import engine
+from .limiter import limiter
 from .models import Base
-from .routers import alerts, auth, backtest, chart, dashboard, data, earnings, export, journal, news, reference, screener, sector, watchlist
+from .routers import alerts, annotations, auth, backtest, chart, dashboard, data, earnings, export, journal, news, reference, screener, sector, watchlist
 from .scheduler import setup_scheduler, shutdown_scheduler
 from .ws import manager
 
@@ -61,6 +64,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Rate limiter
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 # CORS -- allow the Vite dev server and any configured origins
 app.add_middleware(
     CORSMiddleware,
@@ -94,6 +101,7 @@ app.include_router(alerts.router)
 app.include_router(dashboard.router)
 app.include_router(reference.router)
 app.include_router(export.router)
+app.include_router(annotations.router)
 
 
 @app.get("/api/health")

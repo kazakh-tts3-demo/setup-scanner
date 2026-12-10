@@ -176,6 +176,27 @@ class ReferenceMapping(Base):
     earnings_applicable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
+class ChartAnnotation(Base):
+    __tablename__ = "chart_annotations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    drawing_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    points: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    color: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
 class AlertConfig(Base):
     __tablename__ = "alert_configs"
 

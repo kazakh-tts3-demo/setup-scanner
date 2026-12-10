@@ -8,6 +8,10 @@ import {
   RefreshCw,
   Zap,
   Download,
+  Trash2,
+  Archive,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import client, { getErrorMessage, downloadFile } from "../api/client";
 import type { Setup, Watchlist } from "../api/types";
@@ -74,6 +78,10 @@ export default function Screener() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState(0);
+
+  // Bulk selection
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkProcessing, setBulkProcessing] = useState(false);
 
   // Fetch watchlists on mount
   useEffect(() => {
@@ -203,6 +211,57 @@ export default function Screener() {
     navigate(`/journal?${params.toString()}`);
   };
 
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === filtered.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filtered.map((s) => s.id)));
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkProcessing(true);
+    try {
+      await client.post("/screener/setups/bulk-delete", {
+        ids: Array.from(selectedIds),
+      });
+      showToast(`Deleted ${selectedIds.size} setups`, "success");
+      setSelectedIds(new Set());
+      fetchSetups();
+    } catch (err) {
+      showToast(getErrorMessage(err), "error");
+    } finally {
+      setBulkProcessing(false);
+    }
+  };
+
+  const handleBulkArchive = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkProcessing(true);
+    try {
+      await client.post("/screener/setups/bulk-archive", {
+        ids: Array.from(selectedIds),
+      });
+      showToast(`Archived ${selectedIds.size} setups`, "success");
+      setSelectedIds(new Set());
+      fetchSetups();
+    } catch (err) {
+      showToast(getErrorMessage(err), "error");
+    } finally {
+      setBulkProcessing(false);
+    }
+  };
+
   const columns: { key: SortKey; label: string }[] = [
     { key: "symbol", label: "Symbol" },
     { key: "direction", label: "Dir" },
@@ -228,6 +287,27 @@ export default function Screener() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {selectedIds.size > 0 && (
+            <>
+              <span className="text-xs text-slate-400">{selectedIds.size} selected</span>
+              <button
+                onClick={handleBulkArchive}
+                disabled={bulkProcessing}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-yellow-600/20 hover:bg-yellow-600/30 rounded-lg text-xs font-medium text-yellow-400 transition-colors disabled:opacity-50"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                Archive
+              </button>
+              <button
+                onClick={handleBulkDelete}
+                disabled={bulkProcessing}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600/20 hover:bg-red-600/30 rounded-lg text-xs font-medium text-red-400 transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            </>
+          )}
           <div
             className="flex items-center gap-1.5 text-xs"
             title={isConnected ? "Live updates active" : "Live updates disconnected"}
@@ -308,6 +388,15 @@ export default function Screener() {
         <table className="w-full text-sm">
           <thead className="bg-slate-800 sticky top-0 z-10">
             <tr>
+              <th className="px-3 py-3 w-10">
+                <button onClick={toggleSelectAll} className="text-slate-400 hover:text-slate-200">
+                  {selectedIds.size === filtered.length && filtered.length > 0 ? (
+                    <CheckSquare className="w-4 h-4 text-indigo-400" />
+                  ) : (
+                    <Square className="w-4 h-4" />
+                  )}
+                </button>
+              </th>
               {columns.map(({ key, label }) => (
                 <th
                   key={key}
@@ -329,7 +418,7 @@ export default function Screener() {
             {loading ? (
               <tr>
                 <td
-                  colSpan={columns.length + 1}
+                  colSpan={columns.length + 2}
                   className="px-4 py-12 text-center text-slate-400"
                 >
                   <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
@@ -339,7 +428,7 @@ export default function Screener() {
             ) : filtered.length === 0 ? (
               <tr>
                 <td
-                  colSpan={columns.length + 1}
+                  colSpan={columns.length + 2}
                   className="px-4 py-12 text-center text-slate-500"
                 >
                   No setups found. Adjust your filters or wait for new
@@ -357,6 +446,15 @@ export default function Screener() {
                       idx % 2 === 0 ? "bg-slate-800/50" : "bg-slate-800/30"
                     }`}
                   >
+                    <td className="px-3 py-3 w-10" onClick={(e) => e.stopPropagation()}>
+                      <button onClick={() => toggleSelect(setup.id)} className="text-slate-400 hover:text-slate-200">
+                        {selectedIds.has(setup.id) ? (
+                          <CheckSquare className="w-4 h-4 text-indigo-400" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
+                    </td>
                     <td className="px-4 py-3 font-mono font-semibold text-slate-100">
                       {setup.symbol}
                     </td>

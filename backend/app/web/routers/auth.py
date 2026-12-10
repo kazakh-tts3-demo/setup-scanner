@@ -1,13 +1,14 @@
-"""Authentication endpoints: register and login."""
+"""Authentication endpoints: register, login, refresh, and settings."""
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import create_access_token, hash_password, verify_password
 from ..deps import get_current_user, get_db
+from ..limiter import limiter
 from ..models import User
 from ..schemas import (
     AuthLogin,
@@ -24,7 +25,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 @router.post("/register", response_model=AuthToken, status_code=status.HTTP_201_CREATED)
-async def register(body: AuthRegister, db: AsyncSession = Depends(get_db)):
+@limiter.limit("5/minute")
+async def register(request: Request, body: AuthRegister, db: AsyncSession = Depends(get_db)):
     """Create a new user account and return a JWT."""
     result = await db.execute(select(User).where(User.email == body.email))
     if result.scalar_one_or_none() is not None:
@@ -46,7 +48,8 @@ async def register(body: AuthRegister, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/login", response_model=AuthToken)
-async def login(body: AuthLogin, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def login(request: Request, body: AuthLogin, db: AsyncSession = Depends(get_db)):
     """Authenticate with email + password and return a JWT."""
     result = await db.execute(select(User).where(User.email == body.email))
     user = result.scalar_one_or_none()
@@ -95,3 +98,12 @@ async def change_password(
             detail="Current password is incorrect",
         )
     current_user.hashed_password = hash_password(body.new_password)
+
+
+@router.post("/refresh", response_model=AuthToken)
+async def refresh_token(
+    current_user: User = Depends(get_current_user),
+):
+    """Issue a new JWT with a refreshed expiry for the current user."""
+    token = create_access_token(str(current_user.id))
+    return AuthToken(access_token=token)

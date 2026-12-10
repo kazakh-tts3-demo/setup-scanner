@@ -164,3 +164,37 @@ export interface ScheduleInfo {
   next_run: string | null;
   cron: string;
 }
+
+export interface AdvancedStats {
+  sharpe_ratio: number | null;
+  max_drawdown_pct: number | null;
+  monthly_returns: Record<string, number>;
+  r_distribution: Record<string, number>;
+  best_trade: number | null;
+  worst_trade: number | null;
+  avg_win: number | null;
+  avg_loss: number | null;
+  consecutive_wins: number;
+  consecutive_losses: number;
+}
+
+export interface PositionSize {
+  shares: number;
+  risk_dollars: number;
+  position_value: number;
+  risk_per_share: number;
+}
+
+export interface RelativeStrength {
+  session: string;
+  value: number;
+}
+
+export interface AnnotationData {
+  id: string;
+  symbol: string;
+  drawing_type: string;
+  points: Array<{ time: string; price: number }>;
+  color: string;
+  created_at: string;
+}

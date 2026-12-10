@@ -27,9 +27,10 @@ import {
   TrendingUp,
   Square,
   Trash2,
+  Calculator,
 } from "lucide-react";
 import client, { getErrorMessage } from "../api/client";
-import type { Setup, Bar, GradeCheck, SetupEvent } from "../api/types";
+import type { Setup, Bar, GradeCheck, SetupEvent, PositionSize, RelativeStrength, AnnotationData } from "../api/types";
 import { useToast } from "../components/Toast";
 
 /* ── Indicator helpers ────────────────────────────────── */
@@ -49,7 +50,6 @@ function computeRSI(closes: number[], period: number = 14): (number | null)[] {
   let avgGain = 0;
   let avgLoss = 0;
 
-  // Initial averages over the first `period` changes
   for (let i = 1; i <= period; i++) {
     const change = closes[i] - closes[i - 1];
     if (change > 0) avgGain += change;
@@ -61,7 +61,6 @@ function computeRSI(closes: number[], period: number = 14): (number | null)[] {
   const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
   result[period] = 100 - 100 / (1 + rs);
 
-  // Smoothed averages for remaining bars
   for (let i = period + 1; i < closes.length; i++) {
     const change = closes[i] - closes[i - 1];
     const gain = change > 0 ? change : 0;
@@ -107,24 +106,49 @@ const DRAWING_COLORS = {
   rectangle: "rgba(59, 130, 246, 0.5)",
 } as const;
 
-function loadDrawings(symbol: string): SavedDrawing[] {
+async function loadDrawingsFromApi(symbol: string): Promise<SavedDrawing[]> {
   try {
-    const raw = localStorage.getItem(`drawings_${symbol}`);
-    if (!raw) return [];
-    return JSON.parse(raw);
+    const { data } = await client.get<AnnotationData[]>(`/annotations/${symbol}`);
+    return data.map((a) => ({
+      id: a.id,
+      type: a.drawing_type as SavedDrawing["type"],
+      points: a.points.map((p) => ({ time: p.time as Time, price: p.price })),
+      color: a.color,
+    }));
   } catch {
-    return [];
+    try {
+      const raw = localStorage.getItem(`drawings_${symbol}`);
+      if (!raw) return [];
+      return JSON.parse(raw);
+    } catch {
+      return [];
+    }
   }
 }
 
-function saveDrawings(symbol: string, drawings: Drawing[]) {
-  const toSave: SavedDrawing[] = drawings.map((d) => ({
-    id: d.id,
-    type: d.type,
-    points: d.points,
-    color: d.color,
-  }));
-  localStorage.setItem(`drawings_${symbol}`, JSON.stringify(toSave));
+async function saveDrawingToApi(symbol: string, drawing: Drawing): Promise<void> {
+  try {
+    await client.post(`/annotations/${symbol}`, {
+      id: drawing.id,
+      drawing_type: drawing.type,
+      points: drawing.points.map((p) => ({ time: String(p.time), price: p.price })),
+      color: drawing.color,
+    });
+  } catch {
+    // Fallback to localStorage
+    const raw = localStorage.getItem(`drawings_${symbol}`);
+    const existing: SavedDrawing[] = raw ? JSON.parse(raw) : [];
+    existing.push({ id: drawing.id, type: drawing.type, points: drawing.points, color: drawing.color });
+    localStorage.setItem(`drawings_${symbol}`, JSON.stringify(existing));
+  }
+}
+
+async function clearDrawingsApi(symbol: string): Promise<void> {
+  try {
+    await client.delete(`/annotations/${symbol}/all`);
+  } catch {
+    localStorage.removeItem(`drawings_${symbol}`);
+  }
 }
 
 /* ── Timeframe type ───────────────────────────────────── */
@@ -138,8 +162,10 @@ export default function Chart() {
   const navigate = useNavigate();
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
+  const rsContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const rsiChartRef = useRef<IChartApi | null>(null);
+  const rsChartRef = useRef<IChartApi | null>(null);
 
   const [setup, setSetup] = useState<Setup | null>(null);
   const [bars, setBars] = useState<Bar[]>([]);
@@ -154,6 +180,13 @@ export default function Chart() {
   const [showSMA50, setShowSMA50] = useState(false);
   const [showSMA200, setShowSMA200] = useState(false);
   const [showRSI, setShowRSI] = useState(false);
+  const [showRS, setShowRS] = useState(false);
+
+  // Position sizing state
+  const [posSize, setPosSize] = useState<PositionSize | null>(null);
+
+  // RS data
+  const [rsData, setRsData] = useState<RelativeStrength[]>([]);
 
   // Drawing state
   const [drawingMode, setDrawingMode] = useState<DrawingMode>(null);
@@ -161,9 +194,36 @@ export default function Chart() {
   const [pendingClicks, setPendingClicks] = useState<ClickPoint[]>([]);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
 
+  // Fetch position size when setup has entry and stop
+  useEffect(() => {
+    if (!setup?.entry || !setup?.stop) {
+      setPosSize(null);
+      return;
+    }
+    client
+      .get<PositionSize>("/screener/position-size", {
+        params: { entry: setup.entry, stop: setup.stop },
+      })
+      .then(({ data }) => setPosSize(data))
+      .catch(() => setPosSize(null));
+  }, [setup?.entry, setup?.stop]);
+
+  // Fetch RS data when toggled
+  useEffect(() => {
+    if (!showRS || !symbol) {
+      setRsData([]);
+      return;
+    }
+    client
+      .get<RelativeStrength[]>(`/chart/${symbol}/relative-strength`, {
+        params: { benchmark: "SPY" },
+      })
+      .then(({ data }) => setRsData(data))
+      .catch(() => setRsData([]));
+  }, [showRS, symbol]);
+
   /* ── Drawing helpers ─────────────────────────────────── */
 
-  /** Materialize a saved drawing onto the current chart, returning series refs */
   const addDrawingSeries = useCallback(
     (
       chart: IChartApi,
@@ -204,7 +264,6 @@ export default function Chart() {
           priceLineVisible: false,
           lastValueVisible: false,
         });
-        // Ensure chronological ordering for setData
         const sorted = [...points].sort((a, b) =>
           String(a.time) < String(b.time) ? -1 : 1,
         );
@@ -258,7 +317,6 @@ export default function Chart() {
     [bars],
   );
 
-  /** Finish a drawing: add series to chart, persist, reset mode */
   const commitDrawing = useCallback(
     (type: Drawing["type"], points: ClickPoint[]) => {
       const chart = chartRef.current;
@@ -276,18 +334,14 @@ export default function Chart() {
         seriesRefs,
       };
 
-      setDrawings((prev) => {
-        const next = [...prev, drawing];
-        if (symbol) saveDrawings(symbol, next);
-        return next;
-      });
+      setDrawings((prev) => [...prev, drawing]);
+      if (symbol) saveDrawingToApi(symbol, drawing);
       setDrawingMode(null);
       setPendingClicks([]);
     },
     [addDrawingSeries, symbol],
   );
 
-  /** Clear all user drawings from chart and state */
   const clearAllDrawings = useCallback(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -301,12 +355,11 @@ export default function Chart() {
       }),
     );
     setDrawings([]);
-    if (symbol) localStorage.removeItem(`drawings_${symbol}`);
+    if (symbol) clearDrawingsApi(symbol);
     setDrawingMode(null);
     setPendingClicks([]);
   }, [drawings, symbol]);
 
-  /** Handle chart clicks for drawing modes */
   const handleChartClick = useCallback(
     (param: MouseEventParams) => {
       if (!drawingMode) return;
@@ -316,14 +369,12 @@ export default function Chart() {
       const candle = candleSeriesRef.current;
       if (!chart || !candle) return;
 
-      // Get the price from the y coordinate
       const price = candle.coordinateToPrice(param.point.y);
       if (price == null) return;
 
       const click: ClickPoint = { time: param.time as Time, price };
 
       if (drawingMode === "hline") {
-        // Single click completes horizontal line
         commitDrawing("hline", [click]);
         return;
       }
@@ -362,7 +413,7 @@ export default function Chart() {
     };
   }, [handleChartClick]);
 
-  // Fetch data (re-fetch when symbol or timeframe changes)
+  // Fetch data
   useEffect(() => {
     if (!symbol) return;
     setLoading(true);
@@ -426,7 +477,6 @@ export default function Chart() {
 
     chartRef.current = chart;
 
-    // Candlestick series
     const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor: "#22c55e",
       downColor: "#ef4444",
@@ -437,7 +487,6 @@ export default function Chart() {
     });
     candleSeriesRef.current = candleSeries;
 
-    // Volume series
     const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" },
       priceScaleId: "volume",
@@ -447,7 +496,6 @@ export default function Chart() {
       scaleMargins: { top: 0.8, bottom: 0 },
     });
 
-    // Map bars to chart data
     const candleData: CandlestickData[] = bars.map((b) => ({
       time: b.session as Time,
       open: b.open,
@@ -465,7 +513,7 @@ export default function Chart() {
     candleSeries.setData(candleData);
     volumeSeries.setData(volumeData);
 
-    // ── SMA overlays ──
+    // SMA overlays
     const closes = bars.map((b) => b.close);
     const times = bars.map((b) => b.session as Time);
 
@@ -476,12 +524,8 @@ export default function Chart() {
         if (v !== null) lineData.push({ time: times[i], value: v });
       });
       const smaSeries = chart.addSeries(LineSeries, {
-        color: "#3b82f6",
-        lineWidth: 1,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-        title: "SMA 20",
+        color: "#3b82f6", lineWidth: 1, priceLineVisible: false,
+        lastValueVisible: false, crosshairMarkerVisible: false, title: "SMA 20",
       });
       smaSeries.setData(lineData);
     }
@@ -493,12 +537,8 @@ export default function Chart() {
         if (v !== null) lineData.push({ time: times[i], value: v });
       });
       const smaSeries = chart.addSeries(LineSeries, {
-        color: "#f97316",
-        lineWidth: 1,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-        title: "SMA 50",
+        color: "#f97316", lineWidth: 1, priceLineVisible: false,
+        lastValueVisible: false, crosshairMarkerVisible: false, title: "SMA 50",
       });
       smaSeries.setData(lineData);
     }
@@ -510,113 +550,63 @@ export default function Chart() {
         if (v !== null) lineData.push({ time: times[i], value: v });
       });
       const smaSeries = chart.addSeries(LineSeries, {
-        color: "#ef4444",
-        lineWidth: 1,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-        title: "SMA 200",
+        color: "#ef4444", lineWidth: 1, priceLineVisible: false,
+        lastValueVisible: false, crosshairMarkerVisible: false, title: "SMA 200",
       });
       smaSeries.setData(lineData);
     }
 
-    // Draw setup levels
+    // Setup levels
     if (setup) {
       const start = bars[Math.max(0, bars.length - 60)]?.session as Time;
       const end = bars[bars.length - 1]?.session as Time;
 
-      // Trading range lines
       if (setup.range_low != null && setup.range_high != null) {
         const rangeHighLine = chart.addSeries(LineSeries, {
-          color: "rgba(99,102,241,0.3)",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          priceLineVisible: false,
-          lastValueVisible: false,
+          color: "rgba(99,102,241,0.3)", lineWidth: 1, lineStyle: LineStyle.Dashed,
+          priceLineVisible: false, lastValueVisible: false,
         });
-        rangeHighLine.setData([
-          { time: start, value: setup.range_high },
-          { time: end, value: setup.range_high },
-        ]);
+        rangeHighLine.setData([{ time: start, value: setup.range_high }, { time: end, value: setup.range_high }]);
 
         const rangeLowLine = chart.addSeries(LineSeries, {
-          color: "rgba(99,102,241,0.3)",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          priceLineVisible: false,
-          lastValueVisible: false,
+          color: "rgba(99,102,241,0.3)", lineWidth: 1, lineStyle: LineStyle.Dashed,
+          priceLineVisible: false, lastValueVisible: false,
         });
-        rangeLowLine.setData([
-          { time: start, value: setup.range_low },
-          { time: end, value: setup.range_low },
-        ]);
+        rangeLowLine.setData([{ time: start, value: setup.range_low }, { time: end, value: setup.range_low }]);
       }
 
-      // Entry line (blue)
       if (setup.entry != null) {
         const entryLine = chart.addSeries(LineSeries, {
-          color: "#6366f1",
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          title: "ENTRY",
+          color: "#6366f1", lineWidth: 2, lineStyle: LineStyle.Solid,
+          priceLineVisible: false, lastValueVisible: true, title: "ENTRY",
         });
-        entryLine.setData([
-          { time: start, value: setup.entry },
-          { time: end, value: setup.entry },
-        ]);
+        entryLine.setData([{ time: start, value: setup.entry }, { time: end, value: setup.entry }]);
       }
 
-      // Stop line (red)
       if (setup.stop != null) {
         const stopLine = chart.addSeries(LineSeries, {
-          color: "#ef4444",
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          title: "STOP",
+          color: "#ef4444", lineWidth: 2, lineStyle: LineStyle.Solid,
+          priceLineVisible: false, lastValueVisible: true, title: "STOP",
         });
-        stopLine.setData([
-          { time: start, value: setup.stop },
-          { time: end, value: setup.stop },
-        ]);
+        stopLine.setData([{ time: start, value: setup.stop }, { time: end, value: setup.stop }]);
       }
 
-      // TP1 line (green solid)
       if (setup.tp1 != null) {
         const tp1Line = chart.addSeries(LineSeries, {
-          color: "#22c55e",
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          title: "TP1",
+          color: "#22c55e", lineWidth: 2, lineStyle: LineStyle.Solid,
+          priceLineVisible: false, lastValueVisible: true, title: "TP1",
         });
-        tp1Line.setData([
-          { time: start, value: setup.tp1 },
-          { time: end, value: setup.tp1 },
-        ]);
+        tp1Line.setData([{ time: start, value: setup.tp1 }, { time: end, value: setup.tp1 }]);
       }
 
-      // TP2 line (green dashed)
       if (setup.tp2 != null) {
         const tp2Line = chart.addSeries(LineSeries, {
-          color: "#22c55e",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          title: "TP2",
+          color: "#22c55e", lineWidth: 1, lineStyle: LineStyle.Dashed,
+          priceLineVisible: false, lastValueVisible: true, title: "TP2",
         });
-        tp2Line.setData([
-          { time: start, value: setup.tp2 },
-          { time: end, value: setup.tp2 },
-        ]);
+        tp2Line.setData([{ time: start, value: setup.tp2 }, { time: end, value: setup.tp2 }]);
       }
 
-      // Event markers
       if (setup.events && setup.events.length > 0) {
         const markers = setup.events
           .filter((ev) => ev.date)
@@ -635,17 +625,18 @@ export default function Chart() {
 
     chart.timeScale().fitContent();
 
-    // Restore saved drawings from localStorage
+    // Restore saved drawings from API (fallback to localStorage)
     if (symbol) {
-      const saved = loadDrawings(symbol);
-      const restored: Drawing[] = saved
-        .map((s) => {
-          const seriesRefs = addDrawingSeries(chart, s.type, s.points, s.color);
-          if (seriesRefs.length === 0) return null;
-          return { ...s, seriesRefs } as Drawing;
-        })
-        .filter((d): d is Drawing => d !== null);
-      setDrawings(restored);
+      loadDrawingsFromApi(symbol).then((saved) => {
+        const restored: Drawing[] = saved
+          .map((s) => {
+            const seriesRefs = addDrawingSeries(chart, s.type, s.points, s.color);
+            if (seriesRefs.length === 0) return null;
+            return { ...s, seriesRefs } as Drawing;
+          })
+          .filter((d): d is Drawing => d !== null);
+        setDrawings(restored);
+      });
     }
 
     return () => {
@@ -655,10 +646,9 @@ export default function Chart() {
     };
   }, [bars, setup, showSMA20, showSMA50, showSMA200]);
 
-  // RSI sub-chart (separate pane)
+  // RSI sub-chart
   useEffect(() => {
     if (!rsiContainerRef.current || bars.length === 0 || !showRSI) {
-      // Clean up RSI chart if it exists and we're toggling off
       if (rsiChartRef.current) {
         rsiChartRef.current.remove();
         rsiChartRef.current = null;
@@ -668,28 +658,14 @@ export default function Chart() {
 
     const container = rsiContainerRef.current;
     const rsiChart = createChart(container, {
-      layout: {
-        background: { type: ColorType.Solid, color: "#0f172a" },
-        textColor: "#94a3b8",
-        fontFamily: "system-ui, -apple-system, sans-serif",
-      },
-      grid: {
-        vertLines: { color: "#1e293b" },
-        horzLines: { color: "#1e293b" },
-      },
+      layout: { background: { type: ColorType.Solid, color: "#0f172a" }, textColor: "#94a3b8", fontFamily: "system-ui, -apple-system, sans-serif" },
+      grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
       crosshair: {
         vertLine: { color: "#475569", width: 1 as const, style: LineStyle.Dashed },
         horzLine: { color: "#475569", width: 1 as const, style: LineStyle.Dashed },
       },
-      rightPriceScale: {
-        borderColor: "#334155",
-        scaleMargins: { top: 0.1, bottom: 0.1 },
-      },
-      timeScale: {
-        borderColor: "#334155",
-        timeVisible: false,
-        visible: false,
-      },
+      rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.1, bottom: 0.1 } },
+      timeScale: { borderColor: "#334155", timeVisible: false, visible: false },
       autoSize: true,
       height: 120,
     });
@@ -699,14 +675,9 @@ export default function Chart() {
     const times = bars.map((b) => b.session as Time);
     const rsiValues = computeRSI(closes, 14);
 
-    // RSI line
     const rsiSeries = rsiChart.addSeries(LineSeries, {
-      color: "#a855f7",
-      lineWidth: 2,
-      priceLineVisible: false,
-      lastValueVisible: true,
-      crosshairMarkerVisible: true,
-      title: "RSI",
+      color: "#a855f7", lineWidth: 2, priceLineVisible: false,
+      lastValueVisible: true, crosshairMarkerVisible: true, title: "RSI",
     });
     const rsiLineData: LineData[] = [];
     rsiValues.forEach((v, i) => {
@@ -714,52 +685,29 @@ export default function Chart() {
     });
     rsiSeries.setData(rsiLineData);
 
-    // Overbought line (70)
-    const obSeries = rsiChart.addSeries(LineSeries, {
-      color: "#64748b",
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      priceLineVisible: false,
-      lastValueVisible: false,
-      crosshairMarkerVisible: false,
-    });
     if (times.length >= 2) {
-      obSeries.setData([
-        { time: times[0], value: 70 },
-        { time: times[times.length - 1], value: 70 },
-      ]);
-    }
+      const obSeries = rsiChart.addSeries(LineSeries, {
+        color: "#64748b", lineWidth: 1, lineStyle: LineStyle.Dashed,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      });
+      obSeries.setData([{ time: times[0], value: 70 }, { time: times[times.length - 1], value: 70 }]);
 
-    // Oversold line (30)
-    const osSeries = rsiChart.addSeries(LineSeries, {
-      color: "#64748b",
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      priceLineVisible: false,
-      lastValueVisible: false,
-      crosshairMarkerVisible: false,
-    });
-    if (times.length >= 2) {
-      osSeries.setData([
-        { time: times[0], value: 30 },
-        { time: times[times.length - 1], value: 30 },
-      ]);
+      const osSeries = rsiChart.addSeries(LineSeries, {
+        color: "#64748b", lineWidth: 1, lineStyle: LineStyle.Dashed,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      });
+      osSeries.setData([{ time: times[0], value: 30 }, { time: times[times.length - 1], value: 30 }]);
     }
 
     rsiChart.timeScale().fitContent();
 
-    // Sync time scales between main chart and RSI
     const mainChart = chartRef.current;
     if (mainChart) {
       mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-        if (range) {
-          rsiChart.timeScale().setVisibleLogicalRange(range);
-        }
+        if (range) rsiChart.timeScale().setVisibleLogicalRange(range);
       });
       rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-        if (range) {
-          mainChart.timeScale().setVisibleLogicalRange(range);
-        }
+        if (range && mainChart) mainChart.timeScale().setVisibleLogicalRange(range);
       });
     }
 
@@ -768,6 +716,59 @@ export default function Chart() {
       rsiChartRef.current = null;
     };
   }, [bars, showRSI]);
+
+  // RS sub-chart
+  useEffect(() => {
+    if (!rsContainerRef.current || rsData.length === 0 || !showRS) {
+      if (rsChartRef.current) {
+        rsChartRef.current.remove();
+        rsChartRef.current = null;
+      }
+      return;
+    }
+
+    const container = rsContainerRef.current;
+    const rsChart = createChart(container, {
+      layout: { background: { type: ColorType.Solid, color: "#0f172a" }, textColor: "#94a3b8", fontFamily: "system-ui, -apple-system, sans-serif" },
+      grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
+      crosshair: {
+        vertLine: { color: "#475569", width: 1 as const, style: LineStyle.Dashed },
+        horzLine: { color: "#475569", width: 1 as const, style: LineStyle.Dashed },
+      },
+      rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.1, bottom: 0.1 } },
+      timeScale: { borderColor: "#334155", timeVisible: false, visible: false },
+      autoSize: true,
+      height: 100,
+    });
+    rsChartRef.current = rsChart;
+
+    const rsSeries = rsChart.addSeries(LineSeries, {
+      color: "#06b6d4", lineWidth: 2, priceLineVisible: false,
+      lastValueVisible: true, crosshairMarkerVisible: true, title: "RS",
+    });
+    const rsLineData: LineData[] = rsData.map((d) => ({
+      time: d.session as Time,
+      value: d.value,
+    }));
+    rsSeries.setData(rsLineData);
+
+    rsChart.timeScale().fitContent();
+
+    const mainChart = chartRef.current;
+    if (mainChart) {
+      mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (range) rsChart.timeScale().setVisibleLogicalRange(range);
+      });
+      rsChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (range && mainChart) mainChart.timeScale().setVisibleLogicalRange(range);
+      });
+    }
+
+    return () => {
+      rsChart.remove();
+      rsChartRef.current = null;
+    };
+  }, [rsData, showRS]);
 
   return (
     <div className="h-full flex flex-col">
@@ -814,7 +815,6 @@ export default function Chart() {
           </div>
         )}
 
-        {/* Spacer to push controls to the right */}
         <div className="flex-1" />
 
         {/* Timeframe toggle */}
@@ -840,6 +840,7 @@ export default function Chart() {
           <IndicatorToggle label="SMA 50" active={showSMA50} onClick={() => setShowSMA50((v) => !v)} />
           <IndicatorToggle label="SMA 200" active={showSMA200} onClick={() => setShowSMA200((v) => !v)} />
           <IndicatorToggle label="RSI" active={showRSI} onClick={() => setShowRSI((v) => !v)} />
+          <IndicatorToggle label="RS" active={showRS} onClick={() => setShowRS((v) => !v)} />
         </div>
       </div>
 
@@ -860,12 +861,8 @@ export default function Chart() {
               <div className="absolute inset-0 flex items-center justify-center bg-slate-900">
                 <div className="text-center">
                   <Info className="w-10 h-10 text-slate-600 mx-auto mb-3" />
-                  <p className="text-slate-400">
-                    No bar data available for {symbol}
-                  </p>
-                  <p className="text-slate-500 text-sm mt-1">
-                    Import data to view charts
-                  </p>
+                  <p className="text-slate-400">No bar data available for {symbol}</p>
+                  <p className="text-slate-500 text-sm mt-1">Import data to view charts</p>
                 </div>
               </div>
             )}
@@ -874,56 +871,23 @@ export default function Chart() {
             {/* Drawing toolbar */}
             {bars.length > 0 && (
               <div className="absolute top-3 left-3 z-10 flex flex-col gap-1 bg-slate-800/80 backdrop-blur rounded-lg p-1.5 border border-slate-700/50">
-                <DrawingToolBtn
-                  icon={<Minus className="w-4 h-4" />}
-                  label="Horizontal Line"
-                  active={drawingMode === "hline"}
-                  onClick={() => {
-                    setDrawingMode(drawingMode === "hline" ? null : "hline");
-                    setPendingClicks([]);
-                  }}
-                />
-                <DrawingToolBtn
-                  icon={<TrendingUp className="w-4 h-4" />}
-                  label="Trend Line"
-                  active={drawingMode === "trendline"}
-                  onClick={() => {
-                    setDrawingMode(drawingMode === "trendline" ? null : "trendline");
-                    setPendingClicks([]);
-                  }}
-                />
-                <DrawingToolBtn
-                  icon={<Square className="w-4 h-4" />}
-                  label="Rectangle"
-                  active={drawingMode === "rectangle"}
-                  onClick={() => {
-                    setDrawingMode(drawingMode === "rectangle" ? null : "rectangle");
-                    setPendingClicks([]);
-                  }}
-                />
+                <DrawingToolBtn icon={<Minus className="w-4 h-4" />} label="Horizontal Line" active={drawingMode === "hline"}
+                  onClick={() => { setDrawingMode(drawingMode === "hline" ? null : "hline"); setPendingClicks([]); }} />
+                <DrawingToolBtn icon={<TrendingUp className="w-4 h-4" />} label="Trend Line" active={drawingMode === "trendline"}
+                  onClick={() => { setDrawingMode(drawingMode === "trendline" ? null : "trendline"); setPendingClicks([]); }} />
+                <DrawingToolBtn icon={<Square className="w-4 h-4" />} label="Rectangle" active={drawingMode === "rectangle"}
+                  onClick={() => { setDrawingMode(drawingMode === "rectangle" ? null : "rectangle"); setPendingClicks([]); }} />
                 {drawings.length > 0 && (
                   <>
                     <div className="border-t border-slate-600/50 my-0.5" />
-                    <DrawingToolBtn
-                      icon={<Trash2 className="w-4 h-4" />}
-                      label="Clear All"
-                      active={false}
-                      variant="danger"
-                      onClick={clearAllDrawings}
-                    />
+                    <DrawingToolBtn icon={<Trash2 className="w-4 h-4" />} label="Clear All" active={false} variant="danger" onClick={clearAllDrawings} />
                   </>
                 )}
                 {drawingMode && (
                   <div className="text-[10px] text-slate-400 text-center mt-1 px-1 leading-tight max-w-[80px]">
                     {drawingMode === "hline" && "Click to place"}
-                    {drawingMode === "trendline" &&
-                      (pendingClicks.length === 0
-                        ? "Click first point"
-                        : "Click second point")}
-                    {drawingMode === "rectangle" &&
-                      (pendingClicks.length === 0
-                        ? "Click first corner"
-                        : "Click second corner")}
+                    {drawingMode === "trendline" && (pendingClicks.length === 0 ? "Click first point" : "Click second point")}
+                    {drawingMode === "rectangle" && (pendingClicks.length === 0 ? "Click first corner" : "Click second corner")}
                   </div>
                 )}
               </div>
@@ -936,6 +900,13 @@ export default function Chart() {
               <div ref={rsiContainerRef} className="w-full h-full" />
             </div>
           )}
+
+          {/* RS sub-chart */}
+          {showRS && rsData.length > 0 && (
+            <div className="shrink-0 border-t border-slate-700" style={{ height: 100 }}>
+              <div ref={rsContainerRef} className="w-full h-full" />
+            </div>
+          )}
         </div>
 
         {/* Right panel - Setup Details */}
@@ -943,9 +914,7 @@ export default function Chart() {
           <div className="w-full lg:w-80 bg-slate-800 border-t lg:border-t-0 lg:border-l border-slate-700 overflow-y-auto shrink-0">
             {/* Trade Levels */}
             <div className="p-4 border-b border-slate-700">
-              <h3 className="text-sm font-semibold text-slate-300 mb-3">
-                Trade Levels
-              </h3>
+              <h3 className="text-sm font-semibold text-slate-300 mb-3">Trade Levels</h3>
               <div className="space-y-2">
                 <LevelRow label="Entry" value={setup.entry} color="text-indigo-400" />
                 <LevelRow label="Stop" value={setup.stop} color="text-red-400" />
@@ -962,15 +931,36 @@ export default function Chart() {
                   <div className="flex justify-between text-xs">
                     <span className="text-slate-400">Risk/Reward</span>
                     <span className="text-indigo-400 font-mono font-semibold">
-                      {(
-                        Math.abs(setup.tp1 - setup.entry) /
-                        Math.abs(setup.entry - setup.stop)
-                      ).toFixed(2)}
-                      :1
+                      {(Math.abs(setup.tp1 - setup.entry) / Math.abs(setup.entry - setup.stop)).toFixed(2)}:1
                     </span>
                   </div>
                 </div>
               )}
+
+              {/* Position Sizing */}
+              {posSize && (
+                <div className="mt-3 pt-3 border-t border-slate-700">
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <Calculator className="w-3.5 h-3.5 text-cyan-400" />
+                    <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Position Size</h4>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-400">Shares</span>
+                      <span className="text-cyan-400 font-mono font-semibold">{posSize.shares.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-400">Risk $</span>
+                      <span className="text-red-400 font-mono">${posSize.risk_dollars.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-400">Position Value</span>
+                      <span className="text-slate-200 font-mono">${posSize.position_value.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {setup.status === "triggered" && (
                 <div className="mt-3 pt-3 border-t border-slate-700">
                   <button
@@ -994,9 +984,7 @@ export default function Chart() {
             {/* Events */}
             {setup.events && setup.events.length > 0 && (
               <div className="p-4 border-b border-slate-700">
-                <h3 className="text-sm font-semibold text-slate-300 mb-3">
-                  Wyckoff Events
-                </h3>
+                <h3 className="text-sm font-semibold text-slate-300 mb-3">Wyckoff Events</h3>
                 <div className="space-y-2">
                   {setup.events.map((ev, i) => (
                     <EventRow key={i} event={ev} />
@@ -1008,9 +996,7 @@ export default function Chart() {
             {/* Grade Checklist */}
             {setup.checks && setup.checks.length > 0 && (
               <div className="p-4">
-                <h3 className="text-sm font-semibold text-slate-300 mb-3">
-                  Grade Checklist
-                </h3>
+                <h3 className="text-sm font-semibold text-slate-300 mb-3">Grade Checklist</h3>
                 <div className="space-y-1.5">
                   {setup.checks.map((check, i) => (
                     <CheckRow key={i} check={check} />
@@ -1027,22 +1013,12 @@ export default function Chart() {
 
 /* ── Indicator toggle button ──────────────────────────── */
 
-function IndicatorToggle({
-  label,
-  active,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}) {
+function IndicatorToggle({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
       className={`px-2 py-1 rounded-md text-xs font-medium transition-colors ${
-        active
-          ? "bg-indigo-500/20 text-indigo-400"
-          : "text-slate-400 hover:text-slate-200"
+        active ? "bg-indigo-500/20 text-indigo-400" : "text-slate-400 hover:text-slate-200"
       }`}
     >
       {label}
@@ -1102,60 +1078,32 @@ function CheckRow({ check }: { check: GradeCheck }) {
 
 function getEventColor(kind: string): string {
   const colors: Record<string, string> = {
-    selling_climax: "#ef4444",
-    automatic_rally: "#3b82f6",
-    secondary_test: "#f59e0b",
-    spring: "#a855f7",
-    test: "#8b5cf6",
-    sign_of_strength: "#22c55e",
-    last_point_of_support: "#10b981",
-    trigger: "#6366f1",
-    range_confirmed: "#06b6d4",
-    prior_decline: "#64748b",
+    selling_climax: "#ef4444", automatic_rally: "#3b82f6", secondary_test: "#f59e0b",
+    spring: "#a855f7", test: "#8b5cf6", sign_of_strength: "#22c55e",
+    last_point_of_support: "#10b981", trigger: "#6366f1", range_confirmed: "#06b6d4", prior_decline: "#64748b",
   };
   return colors[kind] || "#64748b";
 }
 
 function eventLabel(kind: string): string {
   const labels: Record<string, string> = {
-    selling_climax: "SC",
-    automatic_rally: "AR",
-    secondary_test: "ST",
-    spring: "SP",
-    test: "T",
-    sign_of_strength: "SOS",
-    last_point_of_support: "LPS",
-    trigger: "TR",
-    range_confirmed: "RC",
-    prior_decline: "PD",
+    selling_climax: "SC", automatic_rally: "AR", secondary_test: "ST",
+    spring: "SP", test: "T", sign_of_strength: "SOS",
+    last_point_of_support: "LPS", trigger: "TR", range_confirmed: "RC", prior_decline: "PD",
   };
   return labels[kind] || kind.substring(0, 2).toUpperCase();
 }
 
 function formatEventKind(kind: string): string {
-  return kind
-    .split("_")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
+  return kind.split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
 /* ── Drawing toolbar button ────────────────────────────── */
 
-function DrawingToolBtn({
-  icon,
-  label,
-  active,
-  variant,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  active: boolean;
-  variant?: "danger";
-  onClick: () => void;
+function DrawingToolBtn({ icon, label, active, variant, onClick }: {
+  icon: React.ReactNode; label: string; active: boolean; variant?: "danger"; onClick: () => void;
 }) {
-  const base =
-    "p-1.5 rounded-md transition-colors flex items-center justify-center";
+  const base = "p-1.5 rounded-md transition-colors flex items-center justify-center";
   const cls = active
     ? `${base} bg-indigo-500/20 text-indigo-400`
     : variant === "danger"

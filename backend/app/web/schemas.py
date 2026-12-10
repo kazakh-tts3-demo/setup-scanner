@@ -107,6 +107,7 @@ class ScanRequest(BaseModel):
     session: date
     symbols: list[str] | None = None
     equities_filter: bool = False
+    config: ScanConfig | None = None
 
 
 class ScanResult(BaseModel):
@@ -330,3 +331,84 @@ class ScheduleInfo(BaseModel):
     enabled: bool
     next_run: str | None
     cron: str
+
+
+# ---------------------------------------------------------------------------
+# Position Sizing
+# ---------------------------------------------------------------------------
+
+class PositionSize(BaseModel):
+    shares: int
+    risk_dollars: float
+    position_value: float
+    risk_per_share: float
+
+
+# ---------------------------------------------------------------------------
+# Advanced Portfolio Stats
+# ---------------------------------------------------------------------------
+
+class AdvancedStats(BaseModel):
+    sharpe_ratio: float | None
+    max_drawdown_pct: float | None
+    monthly_returns: dict[str, float]
+    r_distribution: dict[str, int]
+    best_trade: float | None
+    worst_trade: float | None
+    avg_win: float | None
+    avg_loss: float | None
+    consecutive_wins: int
+    consecutive_losses: int
+
+
+# ---------------------------------------------------------------------------
+# Scan Config (custom detector params)
+# ---------------------------------------------------------------------------
+
+class ScanConfig(BaseModel):
+    lookback: int = Field(default=120, ge=20, le=500)
+    volume_factor: float = Field(default=1.5, ge=1.0, le=5.0)
+    atr_multiple: float = Field(default=0.5, ge=0.1, le=3.0)
+
+
+# ---------------------------------------------------------------------------
+# Bulk Operations
+# ---------------------------------------------------------------------------
+
+class BulkIds(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+
+class BulkClose(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    exit_price: float = Field(gt=0)
+
+
+# ---------------------------------------------------------------------------
+# Chart Annotations
+# ---------------------------------------------------------------------------
+
+class AnnotationCreate(BaseModel):
+    drawing_type: str = Field(pattern=r"^(hline|trendline|rectangle)$")
+    points: list[dict]
+    color: str = Field(max_length=32)
+
+
+class AnnotationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    symbol: str
+    drawing_type: str
+    points: dict | list | None
+    color: str
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Relative Strength
+# ---------------------------------------------------------------------------
+
+class RelativeStrengthPoint(BaseModel):
+    session: date
+    value: float
