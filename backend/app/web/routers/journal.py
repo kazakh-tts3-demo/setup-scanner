@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/journal", tags=["journal"])
 
 @router.get("/trades", response_model=list[JournalOut])
 async def list_trades(
+    response: Response,
     status_filter: str | None = Query(None, alias="status"),
     symbol: str | None = Query(None),
     direction: str | None = Query(None),
@@ -36,6 +37,12 @@ async def list_trades(
         query = query.where(JournalEntry.symbol == symbol.upper())
     if direction:
         query = query.where(JournalEntry.direction == direction)
+
+    # Count total before pagination
+    count_result = await db.execute(select(func.count()).select_from(query.subquery()))
+    total = count_result.scalar()
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
 
     sort_column = getattr(JournalEntry, sort, JournalEntry.opened_at)
     query = query.order_by(sort_column.desc()).offset(offset).limit(limit)

@@ -1,10 +1,34 @@
-import { useState, useEffect, useMemo } from "react";
-import { Plus, X, TrendingUp, TrendingDown, BarChart3, Trash2 } from "lucide-react";
-import client, { getErrorMessage } from "../api/client";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
+import {
+  Plus,
+  X,
+  TrendingUp,
+  TrendingDown,
+  BarChart3,
+  Trash2,
+  Pencil,
+  LogOut as CloseIcon,
+  Download,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
+import {
+  createChart,
+  LineSeries,
+  AreaSeries,
+  ColorType,
+  LineStyle,
+  type IChartApi,
+  type Time,
+} from "lightweight-charts";
+import client, { getErrorMessage, downloadFile } from "../api/client";
 import type { JournalTrade } from "../api/types";
 import { useToast } from "../components/Toast";
+import Pagination from "../components/Pagination";
 
 interface TradeFormData {
+  setup_id: string;
   symbol: string;
   direction: "long" | "short";
   entry_price: string;
@@ -18,6 +42,7 @@ interface TradeFormData {
 }
 
 const emptyForm: TradeFormData = {
+  setup_id: "",
   symbol: "",
   direction: "long",
   entry_price: "",
@@ -35,19 +60,67 @@ export default function Journal() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState<TradeFormData>(emptyForm);
+  const [editId, setEditId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "closed">(
     "all"
   );
   const [submitting, setSubmitting] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showCharts, setShowCharts] = useState(true);
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const exitPriceRef = useRef<HTMLInputElement>(null);
+
+  // Pagination state
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+
+  // Equity curve chart refs
+  const equityContainerRef = useRef<HTMLDivElement>(null);
+  const equityChartRef = useRef<IChartApi | null>(null);
+  const drawdownContainerRef = useRef<HTMLDivElement>(null);
+  const drawdownChartRef = useRef<IChartApi | null>(null);
+
+  // Auto-open modal when navigating from Screener/Chart with setup params
+  useEffect(() => {
+    const setupId = searchParams.get("setup_id");
+    const symbol = searchParams.get("symbol");
+    const entry = searchParams.get("entry");
+    const stop = searchParams.get("stop");
+    const direction = searchParams.get("direction");
+
+    if (symbol || entry || stop) {
+      setEditId(null);
+      setForm({
+        ...emptyForm,
+        setup_id: setupId || "",
+        symbol: symbol || "",
+        direction: (direction as "long" | "short") || "long",
+        entry_price: entry || "",
+        stop_price: stop || "",
+      });
+      setShowModal(true);
+      // Clear the URL params after opening
+      setSearchParams({}, { replace: true });
+    }
+  }, []);
 
   const fetchTrades = async () => {
     setLoading(true);
     try {
-      const { data } = await client.get<JournalTrade[]>("/journal/trades");
+      const { data, headers } = await client.get<JournalTrade[]>("/journal/trades", {
+        params: {
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        },
+      });
       setTrades(data);
+      const totalCount = headers["x-total-count"];
+      if (totalCount) {
+        setTotal(parseInt(totalCount, 10));
+      }
     } catch (err) {
       showToast(getErrorMessage(err), "error");
       setTrades([]);
@@ -58,7 +131,7 @@ export default function Journal() {
 
   useEffect(() => {
     fetchTrades();
-  }, []);
+  }, [page, pageSize]);
 
   const filtered = useMemo(() => {
     if (statusFilter === "all") return trades;
@@ -90,11 +163,247 @@ export default function Journal() {
     return { totalTrades, winRate, avgR, profitFactor, expectancy };
   }, [trades]);
 
+  // Compute equity curve and drawdown data from closed trades
+  const { equityData, drawdownData, maxDrawdown } = useMemo(() => {
+    const closed = trades
+      .filter((t) => t.status === "closed" && t.closed_at && t.pnl !== null)
+      .sort(
+        (a, b) =>
+          new Date(a.closed_at!).getTime() - new Date(b.closed_at!).getTime()
+      );
+
+    if (closed.length === 0) {
+      return { equityData: [], drawdownData: [], maxDrawdown: 0 };
+    }
+
+    let cumPnl = 0;
+    let peak = 0;
+    let maxDd = 0;
+    const eqData: { time: string; value: number }[] = [];
+    const ddData: { time: string; value: number }[] = [];
+
+    for (const trade of closed) {
+      cumPnl += trade.pnl ?? 0;
+      peak = Math.max(peak, cumPnl);
+      const dd = cumPnl - peak;
+      maxDd = Math.min(maxDd, dd);
+
+      const dateStr = trade.closed_at!.split("T")[0];
+      eqData.push({ time: dateStr, value: cumPnl });
+      ddData.push({ time: dateStr, value: dd });
+    }
+
+    return { equityData: eqData, drawdownData: ddData, maxDrawdown: maxDd };
+  }, [trades]);
+
+  // Render equity curve chart
+  const renderEquityChart = useCallback(() => {
+    if (!equityContainerRef.current || equityData.length === 0) return;
+
+    // Clean up existing chart
+    if (equityChartRef.current) {
+      equityChartRef.current.remove();
+      equityChartRef.current = null;
+    }
+
+    const chart = createChart(equityContainerRef.current, {
+      layout: {
+        background: { type: ColorType.Solid, color: "#0f172a" },
+        textColor: "#94a3b8",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+      },
+      grid: {
+        vertLines: { color: "#1e293b" },
+        horzLines: { color: "#1e293b" },
+      },
+      rightPriceScale: {
+        borderColor: "#334155",
+      },
+      timeScale: {
+        borderColor: "#334155",
+        timeVisible: false,
+      },
+      crosshair: {
+        vertLine: { color: "#475569", width: 1, style: LineStyle.Dashed },
+        horzLine: { color: "#475569", width: 1, style: LineStyle.Dashed },
+      },
+      autoSize: true,
+    });
+    equityChartRef.current = chart;
+
+    // Determine if the final equity is positive or negative for color
+    const lastValue = equityData[equityData.length - 1]?.value ?? 0;
+    const lineColor = lastValue >= 0 ? "#22c55e" : "#ef4444";
+
+    const series = chart.addSeries(LineSeries, {
+      color: lineColor,
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: true,
+    });
+
+    // Deduplicate dates: keep the last value for each date
+    const dateMap = new Map<string, number>();
+    for (const pt of equityData) {
+      dateMap.set(pt.time, pt.value);
+    }
+    const deduped = Array.from(dateMap.entries())
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([time, value]) => ({ time: time as Time, value }));
+
+    series.setData(deduped);
+
+    // Add zero line
+    if (deduped.length >= 2) {
+      const zeroLine = chart.addSeries(LineSeries, {
+        color: "#475569",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      zeroLine.setData([
+        { time: deduped[0].time, value: 0 },
+        { time: deduped[deduped.length - 1].time, value: 0 },
+      ]);
+    }
+
+    chart.timeScale().fitContent();
+  }, [equityData]);
+
+  // Render drawdown chart
+  const renderDrawdownChart = useCallback(() => {
+    if (!drawdownContainerRef.current || drawdownData.length === 0) return;
+
+    // Clean up existing chart
+    if (drawdownChartRef.current) {
+      drawdownChartRef.current.remove();
+      drawdownChartRef.current = null;
+    }
+
+    const chart = createChart(drawdownContainerRef.current, {
+      layout: {
+        background: { type: ColorType.Solid, color: "#0f172a" },
+        textColor: "#94a3b8",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+      },
+      grid: {
+        vertLines: { color: "#1e293b" },
+        horzLines: { color: "#1e293b" },
+      },
+      rightPriceScale: {
+        borderColor: "#334155",
+      },
+      timeScale: {
+        borderColor: "#334155",
+        timeVisible: false,
+      },
+      crosshair: {
+        vertLine: { color: "#475569", width: 1, style: LineStyle.Dashed },
+        horzLine: { color: "#475569", width: 1, style: LineStyle.Dashed },
+      },
+      autoSize: true,
+    });
+    drawdownChartRef.current = chart;
+
+    const series = chart.addSeries(AreaSeries, {
+      lineColor: "#ef4444",
+      topColor: "rgba(239, 68, 68, 0.4)",
+      bottomColor: "rgba(239, 68, 68, 0.05)",
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: true,
+    });
+
+    // Deduplicate dates: keep the most negative value for each date
+    const dateMap = new Map<string, number>();
+    for (const pt of drawdownData) {
+      const existing = dateMap.get(pt.time);
+      if (existing === undefined || pt.value < existing) {
+        dateMap.set(pt.time, pt.value);
+      }
+    }
+    const deduped = Array.from(dateMap.entries())
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([time, value]) => ({ time: time as Time, value }));
+
+    series.setData(deduped);
+    chart.timeScale().fitContent();
+  }, [drawdownData]);
+
+  // Build charts when data changes and charts section is visible
+  useEffect(() => {
+    if (!showCharts) return;
+    renderEquityChart();
+    renderDrawdownChart();
+
+    return () => {
+      if (equityChartRef.current) {
+        equityChartRef.current.remove();
+        equityChartRef.current = null;
+      }
+      if (drawdownChartRef.current) {
+        drawdownChartRef.current.remove();
+        drawdownChartRef.current = null;
+      }
+    };
+  }, [showCharts, renderEquityChart, renderDrawdownChart]);
+
+  const openCreateModal = () => {
+    setEditId(null);
+    setForm(emptyForm);
+    setShowModal(true);
+  };
+
+  const openEditModal = (trade: JournalTrade) => {
+    setEditId(trade.id);
+    setForm({
+      setup_id: trade.setup_id || "",
+      symbol: trade.symbol,
+      direction: trade.direction,
+      entry_price: String(trade.entry_price),
+      exit_price: trade.exit_price !== null ? String(trade.exit_price) : "",
+      stop_price: String(trade.stop_price),
+      size: String(trade.size),
+      fees: String(trade.fees),
+      status: trade.status,
+      notes: trade.notes || "",
+      tags: trade.tags ? trade.tags.join(", ") : "",
+    });
+    setShowModal(true);
+  };
+
+  const openCloseTrade = (trade: JournalTrade) => {
+    setEditId(trade.id);
+    setForm({
+      setup_id: trade.setup_id || "",
+      symbol: trade.symbol,
+      direction: trade.direction,
+      entry_price: String(trade.entry_price),
+      exit_price: "",
+      stop_price: String(trade.stop_price),
+      size: String(trade.size),
+      fees: String(trade.fees),
+      status: "closed",
+      notes: trade.notes || "",
+      tags: trade.tags ? trade.tags.join(", ") : "",
+    });
+    setShowModal(true);
+    // Focus exit price field after modal renders
+    setTimeout(() => {
+      exitPriceRef.current?.focus();
+    }, 100);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await client.post("/journal/trades", {
+      const body = {
+        setup_id: form.setup_id || null,
         symbol: form.symbol.toUpperCase(),
         direction: form.direction,
         entry_price: parseFloat(form.entry_price),
@@ -108,10 +417,29 @@ export default function Journal() {
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean),
-      });
+      };
+
+      if (editId) {
+        // Update existing trade
+        await client.put(`/journal/trades/${editId}`, {
+          exit_price: body.exit_price,
+          stop_price: body.stop_price,
+          size: body.size,
+          fees: body.fees,
+          status: body.status,
+          notes: body.notes,
+          tags: body.tags,
+        });
+        showToast("Trade updated successfully", "success");
+      } else {
+        // Create new trade
+        await client.post("/journal/trades", body);
+        showToast("Trade saved successfully", "success");
+      }
+
       setShowModal(false);
+      setEditId(null);
       setForm(emptyForm);
-      showToast("Trade saved successfully", "success");
       fetchTrades();
     } catch (err) {
       showToast(getErrorMessage(err), "error");
@@ -135,6 +463,10 @@ export default function Journal() {
     }
   };
 
+  const closedTradeCount = trades.filter(
+    (t) => t.status === "closed" && t.pnl !== null
+  ).length;
+
   return (
     <div className="p-6 h-full flex flex-col">
       {/* Header */}
@@ -147,17 +479,28 @@ export default function Journal() {
             Track and analyze your trades
           </p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium text-white transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          New Trade
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() =>
+              downloadFile("/export/trades?format=csv", "trades.csv")
+            }
+            className="flex items-center gap-2 px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            Export
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium text-white transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            New Trade
+          </button>
+        </div>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-5 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-4">
         <StatCard
           label="Total Trades"
           value={stats.totalTrades.toString()}
@@ -199,6 +542,58 @@ export default function Journal() {
         />
       </div>
 
+      {/* Equity Curve & Drawdown Charts */}
+      {closedTradeCount > 0 && (
+        <div className="mb-4">
+          <button
+            onClick={() => setShowCharts((v) => !v)}
+            className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-sm text-slate-300 border border-slate-700 transition-colors mb-3"
+          >
+            {showCharts ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+            {showCharts ? "Hide Charts" : "Show Charts"}
+          </button>
+
+          {showCharts && (
+            <div className="space-y-3">
+              {/* Equity Curve */}
+              <div className="bg-slate-800 rounded-lg border border-slate-700 p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    Equity Curve (Cumulative P&L)
+                  </h3>
+                </div>
+                <div
+                  ref={equityContainerRef}
+                  style={{ height: 200 }}
+                  className="w-full"
+                />
+              </div>
+
+              {/* Drawdown Chart */}
+              <div className="bg-slate-800 rounded-lg border border-slate-700 p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    Drawdown from Peak
+                  </h3>
+                  <span className="text-xs font-mono text-red-400">
+                    Max: ${maxDrawdown.toFixed(2)}
+                  </span>
+                </div>
+                <div
+                  ref={drawdownContainerRef}
+                  style={{ height: 150 }}
+                  className="w-full"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex items-center gap-3 mb-4">
         <select
@@ -218,7 +613,7 @@ export default function Journal() {
       </div>
 
       {/* Table */}
-      <div className="flex-1 overflow-auto rounded-lg border border-slate-700">
+      <div className="flex-1 overflow-x-auto overflow-y-auto rounded-lg border border-slate-700">
         <table className="w-full text-sm">
           <thead className="bg-slate-800 sticky top-0 z-10">
             <tr>
@@ -334,16 +729,40 @@ export default function Journal() {
                     {new Date(trade.opened_at).toLocaleDateString()}
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteId(trade.id);
-                      }}
-                      className="p-1.5 rounded hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition-colors"
-                      title="Delete trade"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {trade.status === "open" && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openCloseTrade(trade);
+                          }}
+                          className="p-1.5 rounded hover:bg-emerald-500/20 text-slate-400 hover:text-emerald-400 transition-colors"
+                          title="Close trade"
+                        >
+                          <CloseIcon className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditModal(trade);
+                        }}
+                        className="p-1.5 rounded hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-400 transition-colors"
+                        title="Edit trade"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteId(trade.id);
+                        }}
+                        className="p-1.5 rounded hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition-colors"
+                        title="Delete trade"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -351,6 +770,17 @@ export default function Journal() {
           </tbody>
         </table>
       </div>
+
+      {/* Pagination */}
+      {total > 0 && (
+        <Pagination
+          total={total}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       {deleteId && (
@@ -382,16 +812,19 @@ export default function Journal() {
         </div>
       )}
 
-      {/* New Trade Modal */}
+      {/* New / Edit Trade Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
           <div className="bg-slate-800 rounded-lg shadow-xl border border-slate-700 w-full max-w-lg mx-4">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700">
               <h3 className="text-lg font-semibold text-slate-100">
-                New Trade
+                {editId ? "Edit Trade" : "New Trade"}
               </h3>
               <button
-                onClick={() => setShowModal(false)}
+                onClick={() => {
+                  setShowModal(false);
+                  setEditId(null);
+                }}
                 className="p-1 rounded hover:bg-slate-700 text-slate-400"
               >
                 <X className="w-5 h-5" />
@@ -411,7 +844,8 @@ export default function Journal() {
                     onChange={(e) =>
                       setForm({ ...form, symbol: e.target.value })
                     }
-                    className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                    disabled={!!editId}
+                    className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                     placeholder="AAPL"
                   />
                 </div>
@@ -427,7 +861,8 @@ export default function Journal() {
                         direction: e.target.value as "long" | "short",
                       })
                     }
-                    className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                    disabled={!!editId}
+                    className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                   >
                     <option value="long">Long</option>
                     <option value="short">Short</option>
@@ -448,7 +883,8 @@ export default function Journal() {
                     onChange={(e) =>
                       setForm({ ...form, entry_price: e.target.value })
                     }
-                    className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+                    disabled={!!editId}
+                    className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                   />
                 </div>
                 <div>
@@ -471,6 +907,7 @@ export default function Journal() {
                     Exit Price
                   </label>
                   <input
+                    ref={exitPriceRef}
                     type="number"
                     step="any"
                     value={form.exit_price}
@@ -562,7 +999,10 @@ export default function Journal() {
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={() => {
+                    setShowModal(false);
+                    setEditId(null);
+                  }}
                   className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
                 >
                   Cancel
@@ -572,7 +1012,11 @@ export default function Journal() {
                   disabled={submitting}
                   className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-sm font-medium text-white transition-colors"
                 >
-                  {submitting ? "Saving..." : "Save Trade"}
+                  {submitting
+                    ? "Saving..."
+                    : editId
+                      ? "Update Trade"
+                      : "Save Trade"}
                 </button>
               </div>
             </form>

@@ -34,4 +34,17 @@ client.interceptors.response.use(
   }
 );
 
+export async function downloadFile(url: string, filename: string) {
+  const token = localStorage.getItem("token");
+  const response = await fetch(`/api${url}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const blob = await response.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 export default client;

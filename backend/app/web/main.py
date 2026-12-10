@@ -5,15 +5,16 @@ import time
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from .config import settings
 from .database import engine
 from .models import Base
-from .routers import alerts, auth, backtest, chart, dashboard, data, earnings, journal, news, reference, screener, sector, watchlist
+from .routers import alerts, auth, backtest, chart, dashboard, data, earnings, export, journal, news, reference, screener, sector, watchlist
 from .scheduler import setup_scheduler, shutdown_scheduler
+from .ws import manager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -92,9 +93,21 @@ app.include_router(earnings.router)
 app.include_router(alerts.router)
 app.include_router(dashboard.router)
 app.include_router(reference.router)
+app.include_router(export.router)
 
 
 @app.get("/api/health")
 async def health():
     """Simple liveness probe."""
     return {"status": "ok"}
+
+
+@app.websocket("/ws/prices")
+async def price_feed(websocket: WebSocket):
+    """WebSocket endpoint for real-time price/data update broadcasting."""
+    await manager.connect(websocket)
+    try:
+        while True:
+            await websocket.receive_text()  # keepalive
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)

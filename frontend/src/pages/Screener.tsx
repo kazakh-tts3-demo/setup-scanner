@@ -6,10 +6,14 @@ import {
   ArrowDown,
   Filter,
   RefreshCw,
+  Zap,
+  Download,
 } from "lucide-react";
-import client, { getErrorMessage } from "../api/client";
-import type { Setup } from "../api/types";
+import client, { getErrorMessage, downloadFile } from "../api/client";
+import type { Setup, Watchlist } from "../api/types";
 import { useToast } from "../components/Toast";
+import { useWebSocket } from "../hooks/useWebSocket";
+import Pagination from "../components/Pagination";
 
 type SortKey =
   | "symbol"
@@ -57,17 +61,54 @@ export default function Screener() {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [gradeFilter, setGradeFilter] = useState<string>("all");
+  const [watchlistFilter, setWatchlistFilter] = useState<string>("all");
+  const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("trigger_date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { lastMessage, isConnected } = useWebSocket();
+
+  // Pagination state
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+
+  // Fetch watchlists on mount
+  useEffect(() => {
+    const fetchWatchlists = async () => {
+      try {
+        const { data } = await client.get<Watchlist[]>("/watchlists");
+        setWatchlists(data);
+      } catch {
+        // Silently fail -- watchlist filter just won't be populated
+      }
+    };
+    fetchWatchlists();
+  }, []);
+
+  // Auto-refresh when WebSocket receives a data_updated event
+  useEffect(() => {
+    if (lastMessage?.type === "data_updated") {
+      fetchSetups();
+    }
+  }, [lastMessage]);
 
   const fetchSetups = async () => {
     setLoading(true);
     try {
-      const { data } = await client.get<Setup[]>("/screener/setups");
+      const { data, headers } = await client.get<Setup[]>("/screener/setups", {
+        params: {
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        },
+      });
       setSetups(data);
+      const totalCount = headers["x-total-count"];
+      if (totalCount) {
+        setTotal(parseInt(totalCount, 10));
+      }
     } catch (err) {
       showToast(getErrorMessage(err), "error");
       setSetups([]);
@@ -78,7 +119,15 @@ export default function Screener() {
 
   useEffect(() => {
     fetchSetups();
-  }, []);
+  }, [page, pageSize]);
+
+  // Get the selected watchlist's symbols for client-side filtering
+  const watchlistSymbols = useMemo(() => {
+    if (watchlistFilter === "all") return null;
+    const wl = watchlists.find((w) => w.id === watchlistFilter);
+    if (!wl) return null;
+    return new Set(wl.symbols.map((s) => s.toUpperCase()));
+  }, [watchlistFilter, watchlists]);
 
   const filtered = useMemo(() => {
     let result = [...setups];
@@ -88,6 +137,9 @@ export default function Screener() {
     }
     if (gradeFilter !== "all") {
       result = result.filter((s) => s.grade === gradeFilter);
+    }
+    if (watchlistSymbols) {
+      result = result.filter((s) => watchlistSymbols.has(s.symbol.toUpperCase()));
     }
     if (search) {
       const q = search.toUpperCase();
@@ -120,7 +172,7 @@ export default function Screener() {
     });
 
     return result;
-  }, [setups, statusFilter, gradeFilter, search, sortKey, sortDir]);
+  }, [setups, statusFilter, gradeFilter, watchlistSymbols, search, sortKey, sortDir]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -138,6 +190,17 @@ export default function Screener() {
     ) : (
       <ArrowDown className="w-3 h-3 text-indigo-400" />
     );
+  };
+
+  const handleTakeTrade = (e: React.MouseEvent, setup: Setup) => {
+    e.stopPropagation();
+    const params = new URLSearchParams();
+    if (setup.id) params.set("setup_id", setup.id);
+    if (setup.symbol) params.set("symbol", setup.symbol);
+    if (setup.entry != null) params.set("entry", String(setup.entry));
+    if (setup.stop != null) params.set("stop", String(setup.stop));
+    if (setup.direction) params.set("direction", setup.direction);
+    navigate(`/journal?${params.toString()}`);
   };
 
   const columns: { key: SortKey; label: string }[] = [
@@ -164,17 +227,35 @@ export default function Screener() {
             {filtered.length} setup{filtered.length !== 1 ? "s" : ""} found
           </p>
         </div>
-        <button
-          onClick={fetchSetups}
-          className="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-3">
+          <div
+            className="flex items-center gap-1.5 text-xs"
+            title={isConnected ? "Live updates active" : "Live updates disconnected"}
+          >
+            <Zap className={`w-3.5 h-3.5 ${isConnected ? "text-emerald-400" : "text-slate-500"}`} />
+            <span className={isConnected ? "text-emerald-400" : "text-slate-500"}>
+              {isConnected ? "Live" : "Offline"}
+            </span>
+          </div>
+          <button
+            onClick={() => downloadFile("/export/setups?format=csv", "setups.csv")}
+            className="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            Export
+          </button>
+          <button
+            onClick={fetchSetups}
+            className="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
         <Filter className="w-4 h-4 text-slate-400" />
 
         <input
@@ -207,10 +288,23 @@ export default function Screener() {
           <option value="A">A</option>
           <option value="B">B</option>
         </select>
+
+        <select
+          value={watchlistFilter}
+          onChange={(e) => setWatchlistFilter(e.target.value)}
+          className="bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-1.5 border border-slate-700 focus:outline-none focus:border-indigo-500"
+        >
+          <option value="all">All Symbols</option>
+          {watchlists.map((wl) => (
+            <option key={wl.id} value={wl.id}>
+              {wl.name}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Table */}
-      <div className="flex-1 overflow-auto rounded-lg border border-slate-700">
+      <div className="flex-1 overflow-x-auto overflow-y-auto rounded-lg border border-slate-700">
         <table className="w-full text-sm">
           <thead className="bg-slate-800 sticky top-0 z-10">
             <tr>
@@ -226,13 +320,16 @@ export default function Screener() {
                   </div>
                 </th>
               ))}
+              <th className="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase tracking-wider">
+                Actions
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             {loading ? (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={columns.length + 1}
                   className="px-4 py-12 text-center text-slate-400"
                 >
                   <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
@@ -242,7 +339,7 @@ export default function Screener() {
             ) : filtered.length === 0 ? (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={columns.length + 1}
                   className="px-4 py-12 text-center text-slate-500"
                 >
                   No setups found. Adjust your filters or wait for new
@@ -315,6 +412,16 @@ export default function Screener() {
                     <td className="px-4 py-3 text-slate-400 text-xs">
                       {setup.trigger_date || "-"}
                     </td>
+                    <td className="px-4 py-3">
+                      {setup.status === "triggered" && (
+                        <button
+                          onClick={(e) => handleTakeTrade(e, setup)}
+                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 rounded text-xs font-medium text-white transition-colors whitespace-nowrap"
+                        >
+                          Take Trade
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 );
               })
@@ -322,6 +429,17 @@ export default function Screener() {
           </tbody>
         </table>
       </div>
+
+      {/* Pagination */}
+      {total > 0 && (
+        <Pagination
+          total={total}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      )}
     </div>
   );
 }

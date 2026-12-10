@@ -17,6 +17,7 @@ from ..config import settings
 from ..deps import get_current_user, get_db
 from ..models import DailyBar, User
 from ..schemas import FetchHistoryRequest, FetchSessionRequest, ImportResult
+from ..ws import manager
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
@@ -92,6 +93,10 @@ async def import_csv(
                 bars_inserted += 1
             else:
                 bars_updated += 1
+
+    asyncio.create_task(
+        manager.broadcast({"type": "data_updated", "symbols": list(series.keys())})
+    )
 
     return ImportResult(
         symbols_count=len(series),
@@ -218,6 +223,11 @@ async def fetch_history(
         return ImportResult(symbols_count=0, bars_inserted=0, bars_updated=0)
 
     bars_inserted, bars_updated = await _upsert_bars(db, rows)
+
+    asyncio.create_task(
+        manager.broadcast({"type": "data_updated", "symbols": [symbol]})
+    )
+
     return ImportResult(
         symbols_count=1,
         bars_inserted=bars_inserted,
@@ -258,6 +268,14 @@ async def fetch_session(
         return ImportResult(symbols_count=0, bars_inserted=0, bars_updated=0)
 
     bars_inserted, bars_updated = await _upsert_bars(db, rows)
+
+    asyncio.create_task(
+        manager.broadcast({
+            "type": "data_updated",
+            "symbols": list(session_bars.keys()),
+        })
+    )
+
     return ImportResult(
         symbols_count=len(session_bars),
         bars_inserted=bars_inserted,

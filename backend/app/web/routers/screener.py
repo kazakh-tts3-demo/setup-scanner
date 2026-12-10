@@ -6,8 +6,8 @@ import uuid
 from dataclasses import asdict
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.market_data.models import Bar as MarketBar
@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/screener", tags=["screener"])
 
 @router.get("/setups", response_model=list[SetupOut])
 async def list_setups(
+    response: Response,
     status_filter: str | None = Query(None, alias="status"),
     grade: str | None = Query(None),
     symbol: str | None = Query(None),
@@ -44,6 +45,12 @@ async def list_setups(
         query = query.where(SetupRecord.grade == grade)
     if symbol:
         query = query.where(SetupRecord.symbol == symbol.upper())
+
+    # Count total before pagination
+    count_result = await db.execute(select(func.count()).select_from(query.subquery()))
+    total = count_result.scalar()
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
 
     # Sort direction
     sort_column = getattr(SetupRecord, sort, SetupRecord.detected_session)
