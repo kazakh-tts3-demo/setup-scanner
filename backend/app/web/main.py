@@ -15,7 +15,7 @@ from .config import settings
 from .database import engine
 from .limiter import limiter
 from .models import Base
-from .routers import alerts, annotations, auth, backtest, chart, dashboard, data, earnings, export, journal, news, reference, screener, sector, watchlist
+from .routers import alerts, annotations, auth, backtest, chart, dashboard, data, earnings, export, journal, news, reference, risk, screener, sector, watchlist
 from .scheduler import setup_scheduler, shutdown_scheduler
 from .ws import manager
 
@@ -102,6 +102,7 @@ app.include_router(dashboard.router)
 app.include_router(reference.router)
 app.include_router(export.router)
 app.include_router(annotations.router)
+app.include_router(risk.router)
 
 
 @app.get("/api/health")

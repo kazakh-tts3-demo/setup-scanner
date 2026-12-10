@@ -28,6 +28,11 @@ import {
   Square,
   Trash2,
   Calculator,
+  Play,
+  Pause,
+  SkipForward,
+  SkipBack,
+  RotateCcw,
 } from "lucide-react";
 import client, { getErrorMessage } from "../api/client";
 import type { Setup, Bar, GradeCheck, SetupEvent, PositionSize, RelativeStrength, AnnotationData } from "../api/types";
@@ -193,6 +198,13 @@ export default function Chart() {
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [pendingClicks, setPendingClicks] = useState<ClickPoint[]>([]);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+
+  // Replay mode state
+  const [replayMode, setReplayMode] = useState(false);
+  const [replayIndex, setReplayIndex] = useState(0);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState(500);
+  const replayTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Fetch position size when setup has entry and stop
   useEffect(() => {
@@ -770,6 +782,54 @@ export default function Chart() {
     };
   }, [rsData, showRS]);
 
+  // Replay auto-play timer
+  useEffect(() => {
+    if (!replayPlaying || !replayMode) return;
+    replayTimerRef.current = setInterval(() => {
+      setReplayIndex((prev) => {
+        if (prev >= bars.length - 1) {
+          setReplayPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, replaySpeed);
+    return () => {
+      if (replayTimerRef.current) clearInterval(replayTimerRef.current);
+    };
+  }, [replayPlaying, replayMode, replaySpeed, bars.length]);
+
+  // Update chart data when replay index changes
+  useEffect(() => {
+    if (!replayMode || !candleSeriesRef.current) return;
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    const visibleBars = bars.slice(0, replayIndex + 1);
+    const candleData: CandlestickData[] = visibleBars.map((b) => ({
+      time: b.session as Time,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+    }));
+    candleSeriesRef.current.setData(candleData);
+  }, [replayIndex, replayMode, bars]);
+
+  const startReplay = () => {
+    setReplayMode(true);
+    setReplayIndex(Math.min(30, bars.length - 1));
+    setReplayPlaying(false);
+  };
+
+  const exitReplay = () => {
+    setReplayMode(false);
+    setReplayPlaying(false);
+    if (replayTimerRef.current) clearInterval(replayTimerRef.current);
+    // Re-render full chart by updating a dependency — the chart effect will rebuild
+    setReplayIndex(0);
+  };
+
   return (
     <div className="h-full flex flex-col">
       {/* Header */}
@@ -842,6 +902,21 @@ export default function Chart() {
           <IndicatorToggle label="RSI" active={showRSI} onClick={() => setShowRSI((v) => !v)} />
           <IndicatorToggle label="RS" active={showRS} onClick={() => setShowRS((v) => !v)} />
         </div>
+
+        {/* Replay toggle */}
+        {bars.length > 0 && (
+          <button
+            onClick={replayMode ? exitReplay : startReplay}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
+              replayMode
+                ? "bg-amber-500/20 text-amber-400 hover:bg-amber-500/30"
+                : "bg-slate-700/50 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {replayMode ? <RotateCcw className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {replayMode ? "Exit Replay" : "Replay"}
+          </button>
+        )}
       </div>
 
       {/* Content */}
@@ -893,6 +968,63 @@ export default function Chart() {
               </div>
             )}
           </div>
+
+          {/* Replay controls bar */}
+          {replayMode && bars.length > 0 && (
+            <div className="shrink-0 px-4 py-2 bg-amber-500/10 border-t border-amber-500/30 flex items-center gap-3">
+              <button
+                onClick={() => setReplayIndex(Math.max(0, replayIndex - 1))}
+                disabled={replayIndex <= 0}
+                className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-300 disabled:text-slate-600 transition-colors"
+                title="Step back"
+              >
+                <SkipBack className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setReplayPlaying(!replayPlaying)}
+                className="p-1.5 rounded-lg hover:bg-slate-700 text-amber-400 transition-colors"
+                title={replayPlaying ? "Pause" : "Play"}
+              >
+                {replayPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={() => setReplayIndex(Math.min(bars.length - 1, replayIndex + 1))}
+                disabled={replayIndex >= bars.length - 1}
+                className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-300 disabled:text-slate-600 transition-colors"
+                title="Step forward"
+              >
+                <SkipForward className="w-4 h-4" />
+              </button>
+
+              <input
+                type="range"
+                min={0}
+                max={bars.length - 1}
+                value={replayIndex}
+                onChange={(e) => { setReplayIndex(Number(e.target.value)); setReplayPlaying(false); }}
+                className="flex-1 accent-amber-400 h-1.5"
+              />
+
+              <span className="text-xs font-mono text-amber-400 w-24 text-right">
+                {bars[replayIndex]?.session ?? "—"}
+              </span>
+
+              <select
+                value={replaySpeed}
+                onChange={(e) => setReplaySpeed(Number(e.target.value))}
+                className="bg-slate-700 border border-slate-600 rounded text-xs text-slate-300 px-1.5 py-1"
+              >
+                <option value={1000}>1x</option>
+                <option value={500}>2x</option>
+                <option value={250}>4x</option>
+                <option value={100}>10x</option>
+              </select>
+
+              <span className="text-xs text-slate-400">
+                Bar {replayIndex + 1}/{bars.length}
+              </span>
+            </div>
+          )}
 
           {/* RSI sub-chart */}
           {showRSI && bars.length > 0 && (

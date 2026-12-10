@@ -16,6 +16,9 @@ const News = lazy(() => import("./pages/News"));
 const Earnings = lazy(() => import("./pages/Earnings"));
 const Alerts = lazy(() => import("./pages/Alerts"));
 const Reference = lazy(() => import("./pages/Reference"));
+const PatternStats = lazy(() => import("./pages/PatternStats"));
+const Compare = lazy(() => import("./pages/Compare"));
+const Risk = lazy(() => import("./pages/Risk"));
 const Settings = lazy(() => import("./pages/Settings"));
 
 function LoadingSpinner() {
@@ -70,6 +73,9 @@ export default function App() {
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/sectors" element={<Sectors />} />
           <Route path="/reference" element={<Reference />} />
+          <Route path="/pattern-stats" element={<PatternStats />} />
+          <Route path="/compare" element={<Compare />} />
+          <Route path="/risk" element={<Risk />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
 

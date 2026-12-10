@@ -12,6 +12,9 @@ import {
   Bell,
   BarChart3,
   Link,
+  Target,
+  GitCompareArrows,
+  ShieldAlert,
   Settings,
   Keyboard,
 } from "lucide-react";
@@ -37,6 +40,9 @@ const navItems = [
   { to: "/alerts", icon: Bell, label: "Alerts" },
   { to: "/sectors", icon: BarChart3, label: "Sectors" },
   { to: "/reference", icon: Link, label: "Reference" },
+  { to: "/pattern-stats", icon: Target, label: "Patterns" },
+  { to: "/compare", icon: GitCompareArrows, label: "Compare" },
+  { to: "/risk", icon: ShieldAlert, label: "Risk" },
   { to: "/settings", icon: Settings, label: "Settings" },
 ];
 

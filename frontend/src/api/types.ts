@@ -198,3 +198,54 @@ export interface AnnotationData {
   color: string;
   created_at: string;
 }
+
+export interface PatternGroup {
+  label: string;
+  total: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  avg_r: number | null;
+  total_pnl: number;
+}
+
+export interface PatternPerformance {
+  by_grade: PatternGroup[];
+  by_direction: PatternGroup[];
+  by_spring_type: PatternGroup[];
+}
+
+export interface ComparisonPoint {
+  session: string;
+  value: number;
+}
+
+export interface ComparisonSeries {
+  symbol: string;
+  data: ComparisonPoint[];
+}
+
+export interface SectorExposure {
+  sector: string;
+  exposure: number;
+  pct: number;
+}
+
+export interface PositionConcentration {
+  symbol: string;
+  direction: string;
+  position_value: number;
+  risk_dollars: number;
+  pct_of_account: number;
+}
+
+export interface RiskSummary {
+  total_exposure: number;
+  num_open_positions: number;
+  max_position_pct: number | null;
+  sector_exposure: SectorExposure[];
+  total_risk_dollars: number;
+  risk_pct_of_account: number | null;
+  daily_var: number | null;
+  concentration: PositionConcentration[];
+}

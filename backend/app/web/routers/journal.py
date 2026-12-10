@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import get_current_user, get_db
 from ..models import JournalEntry, SetupRecord, User
-from ..schemas import AdvancedStats, BulkClose, BulkIds, JournalCreate, JournalOut, JournalStats, JournalUpdate
+from ..schemas import AdvancedStats, BulkClose, BulkIds, JournalCreate, JournalOut, JournalStats, JournalUpdate, PatternGroup, PatternPerformance
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
@@ -363,6 +363,57 @@ async def advanced_stats(
         avg_loss=round(mean(losses), 2) if losses else None,
         consecutive_wins=max_wins,
         consecutive_losses=max_losses,
+    )
+
+
+@router.get("/stats/pattern-performance", response_model=PatternPerformance)
+async def pattern_performance(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Analyze win rates by pattern grade, direction, and spring type."""
+    from collections import defaultdict
+
+    result = await db.execute(
+        select(JournalEntry, SetupRecord)
+        .join(SetupRecord, JournalEntry.setup_id == SetupRecord.id)
+        .where(
+            JournalEntry.user_id == current_user.id,
+            JournalEntry.status == "closed",
+            JournalEntry.setup_id.isnot(None),
+        )
+    )
+    rows = result.all()
+
+    def _build_groups(key_fn) -> list[PatternGroup]:
+        buckets: dict[str, list] = defaultdict(list)
+        for trade, setup in rows:
+            label = key_fn(trade, setup)
+            if label is None:
+                label = "unknown"
+            buckets[str(label)].append(trade)
+
+        groups = []
+        for label, trades in sorted(buckets.items()):
+            total = len(trades)
+            wins = sum(1 for t in trades if (t.pnl or 0) > 0)
+            losses = sum(1 for t in trades if (t.pnl or 0) < 0)
+            r_values = [t.net_r for t in trades if t.net_r is not None]
+            groups.append(PatternGroup(
+                label=label,
+                total=total,
+                wins=wins,
+                losses=losses,
+                win_rate=round(wins / total, 4) if total > 0 else None,
+                avg_r=round(sum(r_values) / len(r_values), 4) if r_values else None,
+                total_pnl=round(sum(t.pnl or 0 for t in trades), 2),
+            ))
+        return groups
+
+    return PatternPerformance(
+        by_grade=_build_groups(lambda t, s: s.grade or "ungraded"),
+        by_direction=_build_groups(lambda t, s: s.direction),
+        by_spring_type=_build_groups(lambda t, s: str(s.spring_type) if s.spring_type else "none"),
     )
 
 

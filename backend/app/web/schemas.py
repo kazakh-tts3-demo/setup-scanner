@@ -412,3 +412,66 @@ class AnnotationOut(BaseModel):
 class RelativeStrengthPoint(BaseModel):
     session: date
     value: float
+
+
+# ---------------------------------------------------------------------------
+# Pattern Performance
+# ---------------------------------------------------------------------------
+
+class PatternGroup(BaseModel):
+    label: str
+    total: int
+    wins: int
+    losses: int
+    win_rate: float | None
+    avg_r: float | None
+    total_pnl: float
+
+
+class PatternPerformance(BaseModel):
+    by_grade: list[PatternGroup]
+    by_direction: list[PatternGroup]
+    by_spring_type: list[PatternGroup]
+
+
+# ---------------------------------------------------------------------------
+# Symbol Comparison
+# ---------------------------------------------------------------------------
+
+class ComparisonPoint(BaseModel):
+    session: date
+    value: float
+
+
+class ComparisonSeries(BaseModel):
+    symbol: str
+    data: list[ComparisonPoint]
+
+
+# ---------------------------------------------------------------------------
+# Risk Management
+# ---------------------------------------------------------------------------
+
+class SectorExposure(BaseModel):
+    sector: str
+    exposure: float
+    pct: float
+
+
+class PositionConcentration(BaseModel):
+    symbol: str
+    direction: str
+    position_value: float
+    risk_dollars: float
+    pct_of_account: float
+
+
+class RiskSummary(BaseModel):
+    total_exposure: float
+    num_open_positions: int
+    max_position_pct: float | None
+    sector_exposure: list[SectorExposure]
+    total_risk_dollars: float
+    risk_pct_of_account: float | None
+    daily_var: float | None
+    concentration: list[PositionConcentration]

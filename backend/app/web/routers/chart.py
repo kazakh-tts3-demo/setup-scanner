@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import get_current_user, get_db
 from ..models import DailyBar, SetupRecord, User
-from ..schemas import BarOut, RelativeStrengthPoint, SetupOut
+from ..schemas import BarOut, ComparisonPoint, ComparisonSeries, RelativeStrengthPoint, SetupOut
 
 router = APIRouter(prefix="/api/chart", tags=["chart"])
 
@@ -180,3 +180,69 @@ async def relative_strength(
         points = [group[-1] for group in groups.values()]
 
     return points[-limit:]
+
+
+@router.get("/compare", response_model=list[ComparisonSeries])
+async def compare_symbols(
+    symbols: str = Query(..., description="Comma-separated symbols, e.g. AAPL,MSFT,GOOG"),
+    timeframe: str = Query("daily", pattern=r"^(daily|weekly|monthly)$"),
+    limit: int = Query(500, ge=1, le=5000),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Compare multiple symbols normalized to 100 at their common start date."""
+    symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    if len(symbol_list) < 2 or len(symbol_list) > 10:
+        raise HTTPException(status_code=400, detail="Provide 2-10 comma-separated symbols")
+
+    all_bars: dict[str, list] = {}
+    for sym in symbol_list:
+        result = await db.execute(
+            select(DailyBar)
+            .where(DailyBar.symbol == sym)
+            .order_by(DailyBar.session.asc())
+            .limit(limit * 7)
+        )
+        bars = result.scalars().all()
+        if bars:
+            all_bars[sym] = bars
+
+    if len(all_bars) < 2:
+        raise HTTPException(status_code=404, detail="Need data for at least 2 symbols")
+
+    date_sets = [set(b.session for b in bars) for bars in all_bars.values()]
+    common_dates = sorted(set.intersection(*date_sets))
+    if not common_dates:
+        raise HTTPException(status_code=404, detail="No overlapping dates found")
+
+    series_list = []
+    for sym, bars in all_bars.items():
+        close_map = {b.session: b.close for b in bars}
+        raw_points = []
+        first_close = None
+        for d in common_dates:
+            c = close_map.get(d)
+            if c is None:
+                continue
+            if first_close is None:
+                first_close = c
+            raw_points.append({"session": d, "value": round((c / first_close) * 100, 4)})
+
+        if timeframe in ("weekly", "monthly") and raw_points:
+            groups: OrderedDict[str, list] = OrderedDict()
+            for pt in raw_points:
+                s = pt["session"]
+                if timeframe == "weekly":
+                    iso = s.isocalendar()
+                    key = f"{iso[0]}-W{iso[1]:02d}"
+                else:
+                    key = f"{s.year}-{s.month:02d}"
+                groups.setdefault(key, []).append(pt)
+            raw_points = [group[-1] for group in groups.values()]
+
+        series_list.append(ComparisonSeries(
+            symbol=sym,
+            data=[ComparisonPoint(**pt) for pt in raw_points[-limit:]],
+        ))
+
+    return series_list
