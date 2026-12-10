@@ -11,3 +11,6 @@ email-validator
 httpx
 apscheduler
 slowapi
+pyotp
+qrcode[pil]
+numpy

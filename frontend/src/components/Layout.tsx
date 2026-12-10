@@ -17,9 +17,16 @@ import {
   ShieldAlert,
   Settings,
   Keyboard,
+  DollarSign,
+  CalendarDays,
+  Grid3X3,
+  LayoutPanelLeft,
+  FileText,
+  Monitor,
 } from "lucide-react";
 import Navbar from "./Navbar";
 import ShortcutsHelp from "./ShortcutsHelp";
+import OnboardingTour from "./OnboardingTour";
 import { useTheme } from "../hooks/useTheme";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 
@@ -43,6 +50,14 @@ const navItems = [
   { to: "/pattern-stats", icon: Target, label: "Patterns" },
   { to: "/compare", icon: GitCompareArrows, label: "Compare" },
   { to: "/risk", icon: ShieldAlert, label: "Risk" },
+  { to: "/price-alerts", icon: DollarSign, label: "Price$" },
+  { to: "/calendar", icon: CalendarDays, label: "Calendar" },
+  { to: "/correlation", icon: Grid3X3, label: "Correlate" },
+  { to: "/multi-chart", icon: LayoutPanelLeft, label: "Multi" },
+  { to: "/attribution", icon: BarChart3, label: "Attrib." },
+  { to: "/data-quality", icon: ShieldAlert, label: "Quality" },
+  { to: "/audit-log", icon: FileText, label: "Audit" },
+  { to: "/sessions", icon: Monitor, label: "Sessions" },
   { to: "/settings", icon: Settings, label: "Settings" },
 ];
 
@@ -119,6 +134,7 @@ export default function Layout({ onLogout, userEmail }: LayoutProps) {
 
       {/* Keyboard shortcuts help overlay */}
       {showHelp && <ShortcutsHelp onClose={closeHelp} />}
+      <OnboardingTour />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Upload, Trash2, Save, Key, Database, Loader2, X, Download, Calendar, SlidersHorizontal } from "lucide-react";
+import { Upload, Trash2, Save, Key, Database, Loader2, X, Download, Calendar, SlidersHorizontal, ShieldCheck, Monitor, CheckCircle } from "lucide-react";
 import client, { getErrorMessage } from "../api/client";
 import type { User } from "../api/types";
 import { useToast } from "../components/Toast";
@@ -64,20 +64,38 @@ export default function Settings() {
   const [scanAtrMultiple, setScanAtrMultiple] = useState(() => localStorage.getItem("scan_atr_multiple") || "2.0");
   const [scanSaved, setScanSaved] = useState(false);
 
+  /* ── Two-Factor Auth ── */
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [totpSecret, setTotpSecret] = useState("");
+  const [totpUri, setTotpUri] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [totpMsg, setTotpMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [settingUp2FA, setSettingUp2FA] = useState(false);
+
+  /* ── Sessions ── */
+  const [sessionCount, setSessionCount] = useState(0);
+
+  /* ── Data Quality ── */
+  const [dqSymbol, setDqSymbol] = useState("");
+  const [dqLoading, setDqLoading] = useState(false);
+  const [dqReport, setDqReport] = useState<{ total_bars: number; score: number; issues: { issue_type: string; description: string; severity: string }[] } | null>(null);
+
   const { showToast } = useToast();
 
   /* ── Fetch user settings ── */
   useEffect(() => {
     const fetchUser = async () => {
       try {
-        const { data } = await client.get<User>("/auth/me");
+        const { data } = await client.get<User & { totp_enabled?: boolean }>("/auth/me");
         setAccountSize(data.account_size.toString());
         setRiskPercent(data.risk_percent.toString());
+        setTotpEnabled(!!data.totp_enabled);
       } catch {
         // Keep empty
       }
     };
     fetchUser();
+    client.get("/sessions").then(({ data }) => setSessionCount(Array.isArray(data) ? data.length : 0)).catch(() => {});
   }, []);
 
   /* ── Fetch symbols ── */
@@ -657,6 +675,185 @@ export default function Settings() {
               </button>
             </div>
           </form>
+        </div>
+
+        {/* ═══ Two-Factor Authentication ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <ShieldCheck className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-lg font-semibold text-slate-100">Two-Factor Authentication</h3>
+          </div>
+
+          {totpEnabled ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-emerald-400">
+                <CheckCircle className="w-4 h-4" />
+                <span className="text-sm font-medium">2FA is enabled</span>
+              </div>
+              <button
+                onClick={async () => {
+                  try {
+                    await client.delete("/auth/totp");
+                    setTotpEnabled(false);
+                    setTotpMsg({ type: "success", text: "2FA disabled" });
+                  } catch {
+                    setTotpMsg({ type: "error", text: "Failed to disable 2FA" });
+                  }
+                }}
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 rounded-lg text-sm font-medium text-white transition-colors"
+              >
+                Disable 2FA
+              </button>
+            </div>
+          ) : settingUp2FA && totpSecret ? (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-300">Add this secret to your authenticator app:</p>
+              <code className="block bg-slate-700 rounded-lg px-4 py-3 text-sm font-mono text-indigo-300 break-all select-all">
+                {totpSecret}
+              </code>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Verification Code</label>
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ""))}
+                    className="w-40 bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500 font-mono tracking-widest text-center"
+                    placeholder="000000"
+                  />
+                  <button
+                    onClick={async () => {
+                      try {
+                        const { data } = await client.post("/auth/totp/verify", { code: totpCode });
+                        if (data.valid) {
+                          setTotpEnabled(true);
+                          setSettingUp2FA(false);
+                          setTotpMsg({ type: "success", text: "2FA enabled successfully!" });
+                        } else {
+                          setTotpMsg({ type: "error", text: "Invalid code" });
+                        }
+                      } catch {
+                        setTotpMsg({ type: "error", text: "Verification failed" });
+                      }
+                    }}
+                    disabled={totpCode.length !== 6}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-sm font-medium text-white transition-colors"
+                  >
+                    Verify & Enable
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={async () => {
+                try {
+                  const { data } = await client.post("/auth/totp/setup");
+                  setTotpSecret(data.secret);
+                  setTotpUri(data.provisioning_uri);
+                  setSettingUp2FA(true);
+                } catch {
+                  setTotpMsg({ type: "error", text: "Failed to set up 2FA" });
+                }
+              }}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium text-white transition-colors"
+            >
+              Enable 2FA
+            </button>
+          )}
+
+          {totpMsg && (
+            <p className={`text-sm mt-3 ${totpMsg.type === "success" ? "text-emerald-400" : "text-red-400"}`}>
+              {totpMsg.text}
+            </p>
+          )}
+        </div>
+
+        {/* ═══ Active Sessions ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Monitor className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-lg font-semibold text-slate-100">Active Sessions</h3>
+          </div>
+          <p className="text-sm text-slate-300">
+            You have <span className="font-medium text-indigo-400">{sessionCount}</span> active session(s).
+          </p>
+          <a href="/sessions" className="inline-block mt-3 text-sm text-indigo-400 hover:text-indigo-300 transition-colors">
+            Manage Sessions &rarr;
+          </a>
+        </div>
+
+        {/* ═══ Data Quality Checker ═══ */}
+        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <CheckCircle className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-lg font-semibold text-slate-100">Data Quality Checker</h3>
+          </div>
+
+          <div className="flex items-end gap-3 mb-4">
+            <div className="flex-1">
+              <label className="block text-xs font-medium text-slate-400 mb-1">Symbol</label>
+              <select
+                value={dqSymbol}
+                onChange={(e) => setDqSymbol(e.target.value)}
+                className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Select symbol...</option>
+                {symbols.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+            <button
+              onClick={async () => {
+                if (!dqSymbol) return;
+                setDqLoading(true);
+                setDqReport(null);
+                try {
+                  const { data } = await client.get(`/data-quality/${dqSymbol}`);
+                  setDqReport(data);
+                } catch {
+                  setDqReport(null);
+                } finally {
+                  setDqLoading(false);
+                }
+              }}
+              disabled={!dqSymbol || dqLoading}
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-sm font-medium text-white transition-colors shrink-0"
+            >
+              {dqLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+              Check Quality
+            </button>
+          </div>
+
+          {dqReport && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="bg-slate-700/50 rounded-lg p-3">
+                  <p className="text-xs text-slate-400">Total Bars</p>
+                  <p className="text-lg font-bold text-slate-200">{dqReport.total_bars}</p>
+                </div>
+                <div className="bg-slate-700/50 rounded-lg p-3">
+                  <p className="text-xs text-slate-400">Quality Score</p>
+                  <p className={`text-lg font-bold ${dqReport.score >= 80 ? "text-emerald-400" : dqReport.score >= 50 ? "text-amber-400" : "text-red-400"}`}>
+                    {dqReport.score}/100
+                  </p>
+                </div>
+              </div>
+              {dqReport.issues.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-slate-400 mb-2">Issues Found</p>
+                  <div className="space-y-1">
+                    {dqReport.issues.map((issue, i) => (
+                      <div key={i} className={`text-xs px-3 py-2 rounded ${issue.severity === "error" ? "bg-red-500/10 text-red-400" : "bg-amber-500/10 text-amber-400"}`}>
+                        {issue.description}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* ═══ Scan Configuration ═══ */}

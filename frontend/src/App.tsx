@@ -19,6 +19,14 @@ const Reference = lazy(() => import("./pages/Reference"));
 const PatternStats = lazy(() => import("./pages/PatternStats"));
 const Compare = lazy(() => import("./pages/Compare"));
 const Risk = lazy(() => import("./pages/Risk"));
+const PriceAlerts = lazy(() => import("./pages/PriceAlerts"));
+const Calendar = lazy(() => import("./pages/Calendar"));
+const Correlation = lazy(() => import("./pages/Correlation"));
+const MultiChart = lazy(() => import("./pages/MultiChart"));
+const AuditLog = lazy(() => import("./pages/AuditLog"));
+const Sessions = lazy(() => import("./pages/Sessions"));
+const Attribution = lazy(() => import("./pages/Attribution"));
+const DataQuality = lazy(() => import("./pages/DataQuality"));
 const Settings = lazy(() => import("./pages/Settings"));
 
 function LoadingSpinner() {
@@ -76,6 +84,14 @@ export default function App() {
           <Route path="/pattern-stats" element={<PatternStats />} />
           <Route path="/compare" element={<Compare />} />
           <Route path="/risk" element={<Risk />} />
+          <Route path="/price-alerts" element={<PriceAlerts />} />
+          <Route path="/calendar" element={<Calendar />} />
+          <Route path="/correlation" element={<Correlation />} />
+          <Route path="/multi-chart" element={<MultiChart />} />
+          <Route path="/audit-log" element={<AuditLog />} />
+          <Route path="/sessions" element={<Sessions />} />
+          <Route path="/attribution" element={<Attribution />} />
+          <Route path="/data-quality" element={<DataQuality />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
 

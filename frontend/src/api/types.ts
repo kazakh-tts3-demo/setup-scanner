@@ -87,6 +87,7 @@ export interface User {
   account_size: number;
   risk_percent: number;
   role: string;
+  totp_enabled?: boolean;
   created_at: string;
 }
 
@@ -248,4 +249,89 @@ export interface RiskSummary {
   risk_pct_of_account: number | null;
   daily_var: number | null;
   concentration: PositionConcentration[];
+}
+
+export interface TwoFactorSetup {
+  secret: string;
+  qr_code: string;
+  provisioning_uri: string;
+}
+
+export interface UserSession {
+  id: string;
+  ip_address: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_active: string;
+  is_current: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  user_id: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  details: Record<string, unknown> | null;
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  condition: "above" | "below";
+  target_price: number;
+  triggered: boolean;
+  triggered_at: string | null;
+  created_at: string;
+}
+
+export interface PipelineStatus {
+  last_run: string | null;
+  status: string;
+  symbols_fetched: number;
+  setups_found: number;
+}
+
+export interface CalendarDay {
+  date: string;
+  trades_count: number;
+  pnl: number;
+  entries: number;
+  exits: number;
+}
+
+export interface AttributionDimension {
+  label: string;
+  pnl: number;
+  trades: number;
+  win_rate: number | null;
+}
+
+export interface AttributionData {
+  by_symbol: AttributionDimension[];
+  by_direction: AttributionDimension[];
+  by_grade: AttributionDimension[];
+  by_month: AttributionDimension[];
+  by_weekday: AttributionDimension[];
+}
+
+export interface CorrelationMatrix {
+  symbols: string[];
+  matrix: number[][];
+}
+
+export interface DataQualityIssue {
+  symbol: string;
+  issue_type: string;
+  description: string;
+  severity: "low" | "medium" | "high";
+}
+
+export interface DataQualityReport {
+  total_symbols: number;
+  total_bars: number;
+  issues: DataQualityIssue[];
+  score: number;
 }

@@ -20,6 +20,7 @@ class AuthRegister(BaseModel):
 class AuthLogin(BaseModel):
     email: EmailStr
     password: str
+    totp_code: str | None = None
 
 
 class AuthToken(BaseModel):
@@ -35,6 +36,7 @@ class UserOut(BaseModel):
     account_size: float
     risk_percent: float
     role: str
+    totp_enabled: bool = False
     created_at: datetime
 
 
@@ -475,3 +477,145 @@ class RiskSummary(BaseModel):
     risk_pct_of_account: float | None
     daily_var: float | None
     concentration: list[PositionConcentration]
+
+
+# ---------------------------------------------------------------------------
+# Two-Factor Authentication
+# ---------------------------------------------------------------------------
+
+class TwoFactorSetupOut(BaseModel):
+    secret: str
+    qr_code: str
+    provisioning_uri: str
+
+
+class TwoFactorVerify(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
+
+
+# ---------------------------------------------------------------------------
+# Session Management
+# ---------------------------------------------------------------------------
+
+class SessionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    ip_address: str | None
+    user_agent: str | None
+    created_at: datetime
+    last_active: datetime
+    is_current: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Audit Log
+# ---------------------------------------------------------------------------
+
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    action: str
+    resource_type: str
+    resource_id: str | None
+    details: dict | None
+    ip_address: str | None
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Price Alerts
+# ---------------------------------------------------------------------------
+
+class PriceAlertCreate(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    condition: str = Field(pattern=r"^(above|below)$")
+    target_price: float = Field(gt=0)
+
+
+class PriceAlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    symbol: str
+    condition: str
+    target_price: float
+    triggered: bool
+    triggered_at: datetime | None
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Pipeline
+# ---------------------------------------------------------------------------
+
+class PipelineRunRequest(BaseModel):
+    symbols: list[str] | None = None
+    session: date | None = None
+
+
+class PipelineStatus(BaseModel):
+    last_run: str | None
+    status: str
+    symbols_fetched: int
+    setups_found: int
+
+
+# ---------------------------------------------------------------------------
+# Calendar
+# ---------------------------------------------------------------------------
+
+class CalendarDay(BaseModel):
+    date: date
+    trades_count: int
+    pnl: float
+    entries: int
+    exits: int
+
+
+# ---------------------------------------------------------------------------
+# Attribution
+# ---------------------------------------------------------------------------
+
+class AttributionDimension(BaseModel):
+    label: str
+    pnl: float
+    trades: int
+    win_rate: float | None
+
+
+class AttributionData(BaseModel):
+    by_symbol: list[AttributionDimension]
+    by_direction: list[AttributionDimension]
+    by_grade: list[AttributionDimension]
+    by_month: list[AttributionDimension]
+    by_weekday: list[AttributionDimension]
+
+
+# ---------------------------------------------------------------------------
+# Correlation Matrix
+# ---------------------------------------------------------------------------
+
+class CorrelationMatrix(BaseModel):
+    symbols: list[str]
+    matrix: list[list[float]]
+
+
+# ---------------------------------------------------------------------------
+# Data Quality
+# ---------------------------------------------------------------------------
+
+class DataQualityIssue(BaseModel):
+    symbol: str
+    issue_type: str
+    description: str
+    severity: str
+
+
+class DataQualityReport(BaseModel):
+    total_symbols: int
+    total_bars: int
+    issues: list[DataQualityIssue]
+    score: float

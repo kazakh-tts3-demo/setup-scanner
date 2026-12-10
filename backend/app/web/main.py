@@ -15,7 +15,7 @@ from .config import settings
 from .database import engine
 from .limiter import limiter
 from .models import Base
-from .routers import alerts, annotations, auth, backtest, chart, dashboard, data, earnings, export, journal, news, reference, risk, screener, sector, watchlist
+from .routers import alerts, annotations, attribution, audit, auth, backtest, calendar, chart, correlation, dashboard, data, data_quality, earnings, export, journal, news, pipeline, price_alerts, reference, risk, screener, sector, sessions, totp, watchlist
 from .scheduler import setup_scheduler, shutdown_scheduler
 from .ws import manager
 
@@ -36,6 +36,8 @@ async def _apply_column_migrations(conn) -> None:
     """
     migrations = [
         "ALTER TABLE setup_records ADD COLUMN IF NOT EXISTS spring_high DOUBLE PRECISION",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(256)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN DEFAULT FALSE",
     ]
     for sql in migrations:
         await conn.execute(text(sql))
@@ -103,6 +105,15 @@ app.include_router(reference.router)
 app.include_router(export.router)
 app.include_router(annotations.router)
 app.include_router(risk.router)
+app.include_router(sessions.router)
+app.include_router(audit.router)
+app.include_router(price_alerts.router)
+app.include_router(pipeline.router)
+app.include_router(calendar.router)
+app.include_router(attribution.router)
+app.include_router(correlation.router)
+app.include_router(data_quality.router)
+app.include_router(totp.router)
 
 
 @app.get("/api/health")
