@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import get_current_user, get_db
-from ..models import JournalEntry, ReferenceMapping, User
-from ..schemas import PositionConcentration, RiskSummary, SectorExposure
+from ..models import DailyBar, JournalEntry, ReferenceMapping, User
+from ..schemas import HeatmapCell, HeatmapData, PositionConcentration, RiskSummary, SectorExposure
 
 router = APIRouter(prefix="/api/risk", tags=["risk"])
 
@@ -88,3 +88,69 @@ async def risk_summary(
         daily_var=round(total_exposure * 0.02, 2) if total_exposure > 0 else None,
         concentration=concentration,
     )
+
+
+@router.get("/heatmap", response_model=HeatmapData)
+async def portfolio_heatmap(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Portfolio treemap data: position sizes, P&L, and sectors."""
+    result = await db.execute(
+        select(JournalEntry).where(
+            JournalEntry.user_id == current_user.id,
+            JournalEntry.status == "open",
+        )
+    )
+    open_trades = result.scalars().all()
+
+    symbols = list({t.symbol for t in open_trades})
+    sector_map: dict[str, str] = {}
+    latest_prices: dict[str, float] = {}
+
+    if symbols:
+        ref_result = await db.execute(
+            select(ReferenceMapping).where(ReferenceMapping.symbol.in_(symbols))
+        )
+        for ref in ref_result.scalars().all():
+            if ref.sector:
+                sector_map[ref.symbol] = ref.sector
+
+        for sym in symbols:
+            bar_result = await db.execute(
+                select(DailyBar)
+                .where(DailyBar.symbol == sym)
+                .order_by(DailyBar.session.desc())
+                .limit(1)
+            )
+            bar = bar_result.scalar_one_or_none()
+            if bar:
+                latest_prices[sym] = bar.close
+
+    total_value = 0.0
+    cells: list[HeatmapCell] = []
+
+    for trade in open_trades:
+        pos_value = trade.entry_price * trade.size
+        current_price = latest_prices.get(trade.symbol, trade.entry_price)
+        if trade.direction == "long":
+            pnl = (current_price - trade.entry_price) * trade.size
+        else:
+            pnl = (trade.entry_price - current_price) * trade.size
+        pnl_pct = (pnl / pos_value * 100) if pos_value > 0 else 0
+        total_value += pos_value
+
+        cells.append(HeatmapCell(
+            symbol=trade.symbol,
+            sector=sector_map.get(trade.symbol),
+            allocation_pct=0,
+            pnl=round(pnl, 2),
+            pnl_pct=round(pnl_pct, 2),
+            position_value=round(pos_value, 2),
+        ))
+
+    for cell in cells:
+        cell.allocation_pct = round(cell.position_value / total_value * 100, 2) if total_value > 0 else 0
+
+    cells.sort(key=lambda c: c.position_value, reverse=True)
+    return HeatmapData(cells=cells, total_value=round(total_value, 2))

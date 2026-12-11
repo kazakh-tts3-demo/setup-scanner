@@ -12,9 +12,12 @@ import {
   Archive,
   CheckSquare,
   Square,
+  Save,
+  X,
+  ChevronDown,
 } from "lucide-react";
 import client, { getErrorMessage, downloadFile } from "../api/client";
-import type { Setup, Watchlist } from "../api/types";
+import type { Setup, Watchlist, ScreenerPreset } from "../api/types";
 import { useToast } from "../components/Toast";
 import { useWebSocket } from "../hooks/useWebSocket";
 import Pagination from "../components/Pagination";
@@ -83,18 +86,46 @@ export default function Screener() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkProcessing, setBulkProcessing] = useState(false);
 
-  // Fetch watchlists on mount
+  // Presets
+  const [presets, setPresets] = useState<ScreenerPreset[]>([]);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [showSavePreset, setShowSavePreset] = useState(false);
+  const [presetName, setPresetName] = useState("");
+
+  // Fetch watchlists and presets on mount
   useEffect(() => {
-    const fetchWatchlists = async () => {
-      try {
-        const { data } = await client.get<Watchlist[]>("/watchlists");
-        setWatchlists(data);
-      } catch {
-        // Silently fail -- watchlist filter just won't be populated
-      }
-    };
-    fetchWatchlists();
+    client.get<Watchlist[]>("/watchlists").then(({ data }) => setWatchlists(data)).catch(() => {});
+    client.get<ScreenerPreset[]>("/screener/presets").then(({ data }) => setPresets(data)).catch(() => {});
   }, []);
+
+  const savePreset = async () => {
+    if (!presetName.trim()) return;
+    try {
+      await client.post("/screener/presets", {
+        name: presetName,
+        filters: { status: statusFilter, grade: gradeFilter, watchlist: watchlistFilter, search },
+      });
+      const { data } = await client.get<ScreenerPreset[]>("/screener/presets");
+      setPresets(data);
+      setShowSavePreset(false);
+      setPresetName("");
+    } catch {}
+  };
+
+  const applyPreset = (preset: ScreenerPreset) => {
+    setStatusFilter(preset.filters.status || "all");
+    setGradeFilter(preset.filters.grade || "all");
+    setWatchlistFilter(preset.filters.watchlist || "all");
+    setSearch(preset.filters.search || "");
+    setPresetsOpen(false);
+  };
+
+  const deletePreset = async (id: string) => {
+    try {
+      await client.delete(`/screener/presets/${id}`);
+      setPresets((prev) => prev.filter((p) => p.id !== id));
+    } catch {}
+  };
 
   // Auto-refresh when WebSocket receives a data_updated event
   useEffect(() => {
@@ -337,6 +368,64 @@ export default function Screener() {
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <Filter className="w-4 h-4 text-slate-400" />
+
+        {/* Presets Dropdown */}
+        <div className="relative">
+          <button
+            onClick={() => setPresetsOpen((v) => !v)}
+            className="flex items-center gap-1.5 bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-1.5 border border-slate-700 hover:border-indigo-500 transition-colors"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Presets
+            <ChevronDown className="w-3 h-3" />
+          </button>
+          {presetsOpen && (
+            <div className="absolute left-0 top-9 w-52 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-30 overflow-hidden">
+              {presets.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between px-3 py-2 hover:bg-slate-700/50 cursor-pointer text-sm text-slate-200"
+                >
+                  <span onClick={() => applyPreset(p)} className="flex-1">{p.name}</span>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); deletePreset(p.id); }}
+                    className="p-0.5 hover:text-red-400 text-slate-500"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+              <div
+                onClick={() => { setPresetsOpen(false); setShowSavePreset(true); }}
+                className="px-3 py-2 hover:bg-slate-700/50 cursor-pointer text-sm text-indigo-400 border-t border-slate-700"
+              >
+                + Save Current Filters
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Save Preset Modal */}
+        {showSavePreset && (
+          <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+            <div className="bg-slate-800 rounded-lg shadow-xl border border-slate-700 w-full max-w-sm mx-4 p-6">
+              <h3 className="text-lg font-semibold text-slate-100 mb-4">Save Preset</h3>
+              <input
+                type="text"
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && savePreset()}
+                className="w-full bg-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-600 focus:outline-none focus:border-indigo-500 mb-4"
+                placeholder="Preset name..."
+                autoFocus
+              />
+              <div className="flex justify-end gap-3">
+                <button onClick={() => setShowSavePreset(false)} className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300">Cancel</button>
+                <button onClick={savePreset} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium text-white">Save</button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <input
           type="text"

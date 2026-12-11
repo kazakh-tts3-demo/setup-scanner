@@ -335,3 +335,76 @@ export interface DataQualityReport {
   issues: DataQualityIssue[];
   score: number;
 }
+
+export interface AppNotification {
+  id: number;
+  title: string;
+  message: string;
+  category: "alert" | "setup" | "scan" | "system";
+  read: boolean;
+  link: string | null;
+  created_at: string;
+}
+
+export interface SymbolNote {
+  id: string;
+  symbol: string;
+  title: string;
+  content: string;
+  tags: string[] | null;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface ScreenerPreset {
+  id: string;
+  name: string;
+  filters: Record<string, string>;
+  created_at: string;
+}
+
+export interface PnlGoal {
+  id: string;
+  period: "monthly" | "yearly";
+  year: number;
+  month: number | null;
+  target_pnl: number;
+  target_trades: number | null;
+  target_win_rate: number | null;
+  actual_pnl?: number;
+  actual_trades?: number;
+  actual_win_rate?: number;
+  pnl_progress_pct?: number;
+  created_at: string;
+}
+
+export interface HeatmapCell {
+  symbol: string;
+  sector: string | null;
+  allocation_pct: number;
+  pnl: number;
+  pnl_pct: number;
+  position_value: number;
+}
+
+export interface EconEvent {
+  date: string;
+  name: string;
+  importance: "high" | "medium";
+  description: string;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AdminStats {
+  total_users: number;
+  total_setups: number;
+  total_trades: number;
+  total_bars: number;
+}

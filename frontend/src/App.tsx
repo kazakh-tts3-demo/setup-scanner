@@ -27,6 +27,11 @@ const AuditLog = lazy(() => import("./pages/AuditLog"));
 const Sessions = lazy(() => import("./pages/Sessions"));
 const Attribution = lazy(() => import("./pages/Attribution"));
 const DataQuality = lazy(() => import("./pages/DataQuality"));
+const Notes = lazy(() => import("./pages/Notes"));
+const Goals = lazy(() => import("./pages/Goals"));
+const Heatmap = lazy(() => import("./pages/Heatmap"));
+const EconCalendar = lazy(() => import("./pages/EconCalendar"));
+const Admin = lazy(() => import("./pages/Admin"));
 const Settings = lazy(() => import("./pages/Settings"));
 
 function LoadingSpinner() {
@@ -92,6 +97,11 @@ export default function App() {
           <Route path="/sessions" element={<Sessions />} />
           <Route path="/attribution" element={<Attribution />} />
           <Route path="/data-quality" element={<DataQuality />} />
+          <Route path="/notes" element={<Notes />} />
+          <Route path="/goals" element={<Goals />} />
+          <Route path="/heatmap" element={<Heatmap />} />
+          <Route path="/econ-calendar" element={<EconCalendar />} />
+          <Route path="/admin" element={<Admin />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
 

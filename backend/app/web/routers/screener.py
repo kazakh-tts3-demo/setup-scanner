@@ -17,9 +17,9 @@ from app.strategy.grading import GradeInputs, grade_setup
 
 from ..config import settings
 from ..deps import get_current_user, get_db
-from ..models import DailyBar, SetupRecord, User
+from ..models import DailyBar, ScreenerPreset, SetupRecord, User
 from ..scheduler import get_scheduler
-from ..schemas import BulkIds, PositionSize, ScanRequest, ScanResult, ScheduleInfo, SetupOut
+from ..schemas import BulkIds, PositionSize, PresetCreate, PresetOut, ScanRequest, ScanResult, ScheduleInfo, SetupOut
 
 router = APIRouter(prefix="/api/screener", tags=["screener"])
 
@@ -314,4 +314,53 @@ async def bulk_archive_setups(
         .where(SetupRecord.id.in_(body.ids))
         .values(status="archived")
     )
+    await db.flush()
+
+
+@router.get("/presets", response_model=list[PresetOut])
+async def list_presets(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(ScreenerPreset)
+        .where(ScreenerPreset.user_id == current_user.id)
+        .order_by(ScreenerPreset.created_at.desc())
+    )
+    return result.scalars().all()
+
+
+@router.post("/presets", response_model=PresetOut, status_code=status.HTTP_201_CREATED)
+async def create_preset(
+    body: PresetCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    preset = ScreenerPreset(
+        user_id=current_user.id,
+        name=body.name,
+        filters=body.filters,
+    )
+    db.add(preset)
+    await db.flush()
+    await db.refresh(preset)
+    return preset
+
+
+@router.delete("/presets/{preset_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_preset(
+    preset_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(ScreenerPreset).where(
+            ScreenerPreset.id == preset_id,
+            ScreenerPreset.user_id == current_user.id,
+        )
+    )
+    preset = result.scalar_one_or_none()
+    if not preset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    await db.delete(preset)
     await db.flush()

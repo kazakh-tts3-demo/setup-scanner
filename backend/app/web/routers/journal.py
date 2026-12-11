@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import get_current_user, get_db
 from ..models import JournalEntry, SetupRecord, User
-from ..schemas import AdvancedStats, BulkClose, BulkIds, JournalCreate, JournalOut, JournalStats, JournalUpdate, PatternGroup, PatternPerformance
+from ..schemas import AdvancedStats, BulkClose, BulkIds, JournalCreate, JournalOut, JournalStats, JournalUpdate, PatternGroup, PatternPerformance, ScreenshotUpload
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
@@ -456,6 +456,62 @@ async def bulk_close_trades(
         _compute_pnl(entry)
     await db.flush()
     return {"closed": len(trades)}
+
+
+@router.post("/trades/{trade_id}/screenshot", response_model=JournalOut)
+async def add_screenshot(
+    trade_id: uuid.UUID,
+    body: ScreenshotUpload,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(JournalEntry).where(
+            JournalEntry.id == trade_id,
+            JournalEntry.user_id == current_user.id,
+        )
+    )
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trade not found")
+
+    screenshots = list(entry.screenshots or [])
+    if len(screenshots) >= 3:
+        raise HTTPException(status_code=400, detail="Maximum 3 screenshots per trade")
+
+    screenshots.append({"image": body.image, "caption": body.caption})
+    entry.screenshots = screenshots
+    await db.flush()
+    await db.refresh(entry)
+    return entry
+
+
+@router.delete("/trades/{trade_id}/screenshot/{index}", response_model=JournalOut)
+async def remove_screenshot(
+    trade_id: uuid.UUID,
+    index: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(JournalEntry).where(
+            JournalEntry.id == trade_id,
+            JournalEntry.user_id == current_user.id,
+        )
+    )
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trade not found")
+
+    screenshots = list(entry.screenshots or [])
+    if index < 0 or index >= len(screenshots):
+        raise HTTPException(status_code=400, detail="Invalid screenshot index")
+
+    screenshots.pop(index)
+    entry.screenshots = screenshots
+    await db.flush()
+    await db.refresh(entry)
+    return entry
 
 
 def _compute_pnl(entry: JournalEntry) -> None:

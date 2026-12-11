@@ -165,6 +165,7 @@ class JournalOut(BaseModel):
     net_r: float | None = None
     notes: str | None = None
     tags: dict | list | None = None
+    screenshots: list | None = None
     opened_at: datetime
     closed_at: datetime | None = None
 
@@ -619,3 +620,164 @@ class DataQualityReport(BaseModel):
     total_bars: int
     issues: list[DataQualityIssue]
     score: float
+
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    message: str
+    category: str
+    read: bool
+    link: str | None
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Symbol Notes
+# ---------------------------------------------------------------------------
+
+class NoteUpsert(BaseModel):
+    title: str = Field(max_length=256)
+    content: str
+    tags: list[str] | None = None
+
+
+class NoteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    symbol: str
+    title: str
+    content: str
+    tags: list[str] | None
+    updated_at: datetime
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Screener Presets
+# ---------------------------------------------------------------------------
+
+class PresetCreate(BaseModel):
+    name: str = Field(max_length=64)
+    filters: dict
+
+
+class PresetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    filters: dict
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Trade Screenshots
+# ---------------------------------------------------------------------------
+
+class ScreenshotUpload(BaseModel):
+    image: str
+    caption: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# P&L Goals
+# ---------------------------------------------------------------------------
+
+class GoalCreate(BaseModel):
+    period: str = Field(pattern=r"^(monthly|yearly)$")
+    year: int = Field(ge=2000, le=2100)
+    month: int | None = Field(None, ge=1, le=12)
+    target_pnl: float
+    target_trades: int | None = None
+    target_win_rate: float | None = Field(None, ge=0, le=100)
+
+
+class GoalOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    period: str
+    year: int
+    month: int | None
+    target_pnl: float
+    target_trades: int | None
+    target_win_rate: float | None
+    created_at: datetime
+
+
+class GoalProgress(GoalOut):
+    actual_pnl: float
+    actual_trades: int
+    actual_win_rate: float | None
+    pnl_progress_pct: float | None
+
+
+# ---------------------------------------------------------------------------
+# Portfolio Heatmap
+# ---------------------------------------------------------------------------
+
+class HeatmapCell(BaseModel):
+    symbol: str
+    sector: str | None
+    allocation_pct: float
+    pnl: float
+    pnl_pct: float
+    position_value: float
+
+
+class HeatmapData(BaseModel):
+    cells: list[HeatmapCell]
+    total_value: float
+
+
+# ---------------------------------------------------------------------------
+# Economic Calendar
+# ---------------------------------------------------------------------------
+
+class EconEvent(BaseModel):
+    date: str
+    name: str
+    importance: str
+    description: str
+
+
+class EconCalendarResponse(BaseModel):
+    events: list[EconEvent]
+
+
+# ---------------------------------------------------------------------------
+# Admin
+# ---------------------------------------------------------------------------
+
+class AdminUserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    role: str
+    is_active: bool
+    account_size: float
+    created_at: datetime
+
+
+class RoleUpdate(BaseModel):
+    role: str = Field(pattern=r"^(user|admin)$")
+
+
+class ActiveUpdate(BaseModel):
+    is_active: bool
+
+
+class SystemStats(BaseModel):
+    total_users: int
+    total_setups: int
+    total_trades: int
+    total_bars: int

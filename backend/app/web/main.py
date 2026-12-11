@@ -15,7 +15,7 @@ from .config import settings
 from .database import engine
 from .limiter import limiter
 from .models import Base
-from .routers import alerts, annotations, attribution, audit, auth, backtest, calendar, chart, correlation, dashboard, data, data_quality, earnings, export, journal, news, pipeline, price_alerts, reference, risk, screener, sector, seed, sessions, totp, watchlist
+from .routers import admin, alerts, annotations, attribution, audit, auth, backtest, calendar, chart, correlation, dashboard, data, data_quality, earnings, econ_calendar, export, goals, journal, news, notes, notifications, pipeline, price_alerts, reference, risk, screener, sector, seed, sessions, totp, watchlist
 from .scheduler import setup_scheduler, shutdown_scheduler
 from .ws import manager
 
@@ -47,6 +47,9 @@ async def _apply_column_migrations(conn) -> None:
         "CREATE INDEX IF NOT EXISTS ix_audit_logs_user_created ON audit_logs(user_id, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS ix_price_alerts_user_triggered ON price_alerts(user_id, triggered)",
         "CREATE INDEX IF NOT EXISTS ix_daily_bars_symbol_session ON daily_bars(symbol, session)",
+        # v2 columns
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE",
+        "ALTER TABLE journal_entries ADD COLUMN IF NOT EXISTS screenshots JSONB",
     ]
     for sql in migrations:
         await conn.execute(text(sql))
@@ -132,6 +135,11 @@ app.include_router(correlation.router)
 app.include_router(data_quality.router)
 app.include_router(totp.router)
 app.include_router(seed.router)
+app.include_router(notifications.router)
+app.include_router(notes.router)
+app.include_router(goals.router)
+app.include_router(econ_calendar.router)
+app.include_router(admin.router)
 
 
 @app.get("/api/health")
